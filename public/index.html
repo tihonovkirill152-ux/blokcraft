@@ -31,7 +31,7 @@
     <div class="help">
       <b>Управление:</b> WASD — ходьба, мышь — обзор, Пробел — прыжок, двойной Пробел или F — полёт (если разрешён),
       Shift — присесть / вниз в полёте, двойное W или Ctrl — бег, ЛКМ — сломать, ПКМ — поставить, 1–9 / колесо — выбор блока,
-      E — инвентарь и крафт, T или Enter — чат, P — админ-панель, F3 — отладка.
+      E — инвентарь (как в Майнкрафте), T или Enter — чат, P — админ-панель, F3 — отладка.
       Портал в Ад: рамка из обсидиана 4×5, клик или огниво. Портал в Энд можно найти в мире или поставить в креативе.
     </div>
   </div>
@@ -71,20 +71,47 @@
   <div id="debug" class="hidden"></div>
   <div id="chat"><div id="chatLog"></div><input id="chatInput" class="hidden" maxlength="200" placeholder="Сообщение или /help" autocomplete="off"></div>
   <div id="toasts"></div>
+  <div id="vitals">
+    <div id="armorBar"></div>
+    <div id="hearts"></div>
+  </div>
   <div id="hotbar"></div>
   <div id="blockName"></div>
 </div>
 
-<!-- Инвентарь -->
+<!-- Инвентарь в стиле Майнкрафта -->
 <div id="inventory" class="overlay hidden">
-  <div class="panel">
-    <h2>Инвентарь и крафт</h2>
-    <div class="help">Нажмите на предмет, чтобы положить его в выбранный слот панели. Ниже — рецепты крафта. E или Esc — закрыть.</div>
-    <div id="invGrid"></div>
-    <h3 class="invh">Крафт</h3>
-    <div id="craftList"></div>
+  <div class="panel inv-panel">
+    <h2 id="invTitle">Инвентарь</h2>
+    <div id="invTop">
+      <div id="invEquip">
+        <div id="armorCol"></div>
+        <div id="playerPreview"></div>
+        <div id="craft2x2">
+          <div id="craftGrid" class="grid2"></div>
+          <div class="craft-arrow">→</div>
+          <div id="craftResult" class="result-slot"></div>
+        </div>
+      </div>
+      <div id="workBox" class="hidden">
+        <h3>Верстак</h3>
+        <div class="workrow">
+          <div id="workGrid" class="grid3"></div>
+          <div class="craft-arrow">→</div>
+          <div id="workResult" class="result-slot"></div>
+        </div>
+      </div>
+      <div id="creativeBox" class="hidden">
+        <div id="creativeTabs"></div>
+        <input id="creativeSearch" maxlength="32" placeholder="Поиск предметов…" autocomplete="off">
+        <div id="creativeList"></div>
+      </div>
+    </div>
+    <div id="invMain" class="grid9"></div>
+    <div id="invHotbar" class="grid9 hb-inv"></div>
     <button class="mc-btn" id="invClose">Закрыть</button>
   </div>
+  <div id="invCursor" class="hidden"></div>
 </div>
 
 <!-- Админ-панель -->

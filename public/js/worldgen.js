@@ -11,6 +11,7 @@ export const B = {
   COAL_ORE: 16, IRON_ORE: 17, DIAMOND_ORE: 18,
   NETHERRACK: 19, SOUL_SAND: 20, GLOWSTONE: 21, LAVA: 22, NETHER_BRICK: 23,
   END_STONE: 24, OBSIDIAN: 25, PORTAL: 26, END_PORTAL: 27,
+  CRAFTING_TABLE: 28, GOLD_ORE: 29, ANCIENT_DEBRIS: 30, NETHERITE_BLOCK: 31,
 };
 
 // tex: [верх, низ, бок] — индексы тайлов в атласе
@@ -44,8 +45,12 @@ export const BLOCKS = [
   { name: 'Обсидиан', solid: true, tex: [26, 26, 26], hardness: 10, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'diamond' },
   { name: 'Портал в Ад', solid: false, transparent: true, portal: 'nether', tex: [27, 27, 27] },
   { name: 'Портал в Энд', solid: false, transparent: true, portal: 'end', tex: [28, 28, 28] },
+  { name: 'Верстак', solid: true, tex: [30, 9, 29], hardness: 2.5, tool: 'axe' },
+  { name: 'Золотая руда', solid: true, tex: [31, 31, 31], hardness: 1.8, tool: 'pickaxe', needTool: 'pickaxe', drop: 133, minTier: 'iron' },
+  { name: 'Древние обломки', solid: true, tex: [32, 32, 32], hardness: 30, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'diamond' },
+  { name: 'Незеритовый блок', solid: true, tex: [33, 33, 33], hardness: 50, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'diamond' },
 ];
-export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27];
+export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31];
 
 function mulberry(a) {
   return function () {
@@ -121,6 +126,7 @@ export function createGenerator(seed, dim = 'overworld') {
   function oreAt(x, y, z, h) {
     if (y >= h - 3 || y < 2) return B.STONE;
     if (y <= 14 && hash2(x, y * 7, z + seed + 91) < 0.012) return B.DIAMOND_ORE;
+    if (y <= 32 && hash2(x, y * 6, z + seed + 64) < 0.02) return B.GOLD_ORE;
     if (y <= 36 && hash2(x, y * 5, z + seed + 52) < 0.035) return B.IRON_ORE;
     if (y <= 50 && hash2(x, y * 3, z + seed + 17) < 0.07) return B.COAL_ORE;
     if (y <= 12 && hash2(x, y, z + seed + 77) < 0.008) return B.OBSIDIAN;
@@ -149,6 +155,7 @@ export function createGenerator(seed, dim = 'overworld') {
           else if (y === 1 || y === HEIGHT - 2) b = hash2(x, y, z + seed) < 0.6 ? B.BEDROCK : B.NETHERRACK;
           else if (y < h) {
             b = (soul && y > h - 3) ? B.SOUL_SAND : B.NETHERRACK;
+            if (y >= 8 && y <= 22 && hash2(x, y * 11, z + seed + 70) < 0.004) b = B.ANCIENT_DEBRIS;
             if (y > 2 && y < 20 && hash2(x, y, z + seed + 8) < 0.015) b = B.LAVA;
           } else if (y <= 16) b = B.LAVA;
           else if (y > 50 && y < HEIGHT - 3 && hash2(x, y, z + seed + 3) < 0.04) b = B.NETHERRACK;

@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells } from './public/js/worldgen.js';
-import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool } from './public/js/items.js';
+import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -117,23 +117,40 @@ function saveAll() {
   } catch (e) { console.error('Ошибка сохранения', e); }
 }
 
+function ensureInv(rec) {
+  rec.inventory = migrateInv(rec.inventory);
+  if (rec.health == null || !Number.isFinite(rec.health)) rec.health = MAX_HEALTH;
+  if (rec.sel == null) rec.sel = 0;
+  if (rec.cursor === undefined) rec.cursor = null;
+  rec.workOpen = !!rec.workOpen;
+  return rec.inventory;
+}
 function addInv(rec, id, n = 1) {
-  rec.inventory[id] = (rec.inventory[id] || 0) + n;
-  if (rec.inventory[id] <= 0) delete rec.inventory[id];
+  ensureInv(rec);
+  if (n >= 0) addToInv(rec.inventory, id, n);
+  else takeFromInv(rec.inventory, id, -n);
 }
 function giveKit(rec) {
+  ensureInv(rec);
   if (rec.kit) return;
   rec.kit = true;
-  for (const [id, n] of Object.entries(STARTER)) addInv(rec, id, n);
+  for (const [id, n] of Object.entries(STARTER)) addToInv(rec.inventory, +id, n);
 }
-
+function armorIds(rec) {
+  ensureInv(rec);
+  return rec.inventory.armor.map((st) => (st ? st.id : 0));
+}
 function publicState(rec) {
+  ensureInv(rec);
   return {
     nick: rec.nick, coins: rec.coins, admin: rec.admin, owner: !!rec.owner,
-    creative: rec.creative, flight: rec.flight, inventory: rec.inventory,
+    creative: rec.creative, flight: rec.flight,
+    inventory: countsOf(rec.inventory), bag: rec.inventory, cursor: rec.cursor,
+    health: rec.health, sel: rec.sel, armor: armorIds(rec), workOpen: !!rec.workOpen,
     dim: rec.dim || 'overworld',
   };
 }
+for (const rec of Object.values(players)) ensureInv(rec);
 
 // ---------- сеть ----------
 const app = express();
@@ -160,7 +177,7 @@ function sysChat(text, kind = 'sys') { broadcast({ t: 'chat', sys: true, kind, t
 function findOnline(key) { for (const [ws, c] of clients) if (c.key === key) return [ws, c]; return null; }
 function othersIn(dim, except) {
   return [...clients.values()].filter((o) => o !== except && o.dim === dim)
-    .map((o) => ({ id: o.id, nick: o.rec.nick, pos: o.pos, admin: o.rec.admin, owner: !!o.rec.owner, creative: o.rec.creative, dim: o.dim }));
+    .map((o) => ({ id: o.id, nick: o.rec.nick, pos: o.pos, admin: o.rec.admin, owner: !!o.rec.owner, creative: o.rec.creative, dim: o.dim, armor: armorIds(o.rec) }));
 }
 
 function adminList() {
@@ -177,7 +194,85 @@ function pushState(key) {
   const rec = players[key];
   broadcast({ t: 'pinfo', id: f ? f[1].id : null, nick: rec.nick, admin: rec.admin, owner: !!rec.owner, creative: rec.creative, dim: rec.dim });
 }
-function pushInv(ws, rec) { send(ws, { t: 'inv', inventory: rec.inventory }); }
+function pushInv(ws, rec) {
+  ensureInv(rec);
+  send(ws, { t: 'inv', inventory: countsOf(rec.inventory), bag: rec.inventory, cursor: rec.cursor, health: rec.health, sel: rec.sel, workOpen: !!rec.workOpen, armor: armorIds(rec) });
+}
+function pushHealth(c) {
+  const f = [...clients].find(([, x]) => x === c);
+  if (f) send(f[0], { t: 'health', health: c.rec.health, armor: armorPoints(c.rec.inventory) });
+}
+function broadcastArmor(c) {
+  broadcast({ t: 'armor', id: c.id, armor: armorIds(c.rec) }, null, c.dim);
+}
+function toolForBreak(rec, m) {
+  ensureInv(rec);
+  if (rec.creative) return Number.isInteger(m.tool) ? m.tool : 0;
+  if (Number.isInteger(m.tool)) return countOf(rec.inventory, m.tool) > 0 ? m.tool : 0;
+  const st = rec.inventory.hotbar[rec.sel | 0];
+  return st ? st.id : 0;
+}
+function wearItem(inv, id, amount = 1) {
+  if (!maxDur(id)) return;
+  for (const bag of [inv.hotbar, inv.slots]) {
+    for (let i = 0; i < bag.length; i++) {
+      if (bag[i] && bag[i].id === id) { bag[i] = wearStack(bag[i], amount); return; }
+    }
+  }
+}
+function findClient(c) { return [...clients].find(([, x]) => x === c) || [null, c]; }
+function hurt(c, raw, cause) {
+  if (!c || c.rec.creative) return;
+  ensureInv(c.rec);
+  const now = Date.now();
+  if (now - (c.lastHurt || 0) < 450) return;
+  const dmg = damageAfterArmor(raw, c.rec.inventory);
+  if (dmg <= 0) return;
+  for (let i = 0; i < 4; i++) if (c.rec.inventory.armor[i]) c.rec.inventory.armor[i] = wearStack(c.rec.inventory.armor[i], 1);
+  c.rec.health = Math.max(0, +(c.rec.health - dmg).toFixed(1));
+  c.lastHurt = now;
+  const [ws] = findClient(c);
+  if (ws) { pushHealth(c); pushInv(ws, c.rec); }
+  broadcastArmor(c);
+  if (c.rec.health <= 0) respawnPlayer(c, cause);
+}
+function respawnPlayer(c, cause) {
+  c.rec.health = MAX_HEALTH;
+  const reason = cause ? ` (${cause})` : '';
+  sysChat(`${c.rec.nick} погиб(ла)${reason} и появился(ась) на точке возрождения`, 'info');
+  const pos = spawnPoint('overworld');
+  c.fallFrom = pos.y;
+  if (c.dim !== 'overworld') setPlayerDim(c, 'overworld', pos, true);
+  else {
+    c.pos.x = pos.x; c.pos.y = pos.y; c.pos.z = pos.z;
+    savePos(c);
+    const [ws] = findClient(c);
+    if (ws) send(ws, { t: 'teleport', pos, health: c.rec.health });
+  }
+  const [ws] = findClient(c);
+  if (ws) { pushHealth(c); pushInv(ws, c.rec); }
+  scheduleSave();
+}
+function tickSurvival(c) {
+  if (!c || c.rec.creative) { c.fallFrom = c.pos.y; return; }
+  if (c.pos.fly || c.rec.flight && c.pos.fly) { c.fallFrom = c.pos.y; return; }
+  const w = W(c.dim);
+  const bx = Math.floor(c.pos.x), bz = Math.floor(c.pos.z);
+  const by = Math.floor(c.pos.y - 0.01);
+  const solid = BLOCKS[w.getBlock(bx, by, bz)]?.solid;
+  if (c.pos.y < -2) { hurt(c, 40, 'пустота'); return; }
+  if (c.fallFrom == null) c.fallFrom = c.pos.y;
+  if (solid) {
+    const dist = c.fallFrom - c.pos.y;
+    c.fallFrom = c.pos.y;
+    if (dist > 3) hurt(c, Math.floor(dist - 3), 'падение');
+  } else if (c.pos.y > c.fallFrom) c.fallFrom = c.pos.y;
+  const inLava = w.getBlock(bx, Math.floor(c.pos.y + 0.2), bz) === B.LAVA || w.getBlock(bx, Math.floor(c.pos.y + 1.1), bz) === B.LAVA;
+  if (inLava) {
+    if (!c.lavaAt) c.lavaAt = Date.now();
+    if (Date.now() - c.lavaAt >= 1000) { c.lavaAt = Date.now(); hurt(c, 4, 'лава'); }
+  } else c.lavaAt = 0;
+}
 
 function savePos(c) {
   const p = { x: c.pos.x, y: c.pos.y, z: c.pos.z };
@@ -209,7 +304,7 @@ function setPlayerDim(c, dim, pos, silent) {
   scheduleSave();
   if (ws) send(ws, dimPayload(c));
   if (old !== dim) {
-    broadcast({ t: 'pjoin', id: c.id, nick: c.rec.nick, pos: c.pos, admin: c.rec.admin, owner: !!c.rec.owner, creative: c.rec.creative, dim }, ws, dim);
+    broadcast({ t: 'pjoin', id: c.id, nick: c.rec.nick, pos: c.pos, admin: c.rec.admin, owner: !!c.rec.owner, creative: c.rec.creative, dim, armor: armorIds(c.rec) }, ws, dim);
     if (!silent) sysChat(`${c.rec.nick} отправился(ась) в измерение «${DIMS[dim].name}»`, 'info');
     pushAdminLists();
   }
@@ -332,6 +427,13 @@ function adminAction(actorKey, action, targetName, value) {
       if (f) pushInv(f[0], target);
       break;
     }
+    case 'heal': {
+      target.health = MAX_HEALTH;
+      text = `${actor.nick} восстановил(а) здоровье игрока ${target.nick}`;
+      const f = findOnline(tKey);
+      if (f) { f[1].fallFrom = f[1].pos.y; pushHealth(f[1]); send(f[0], { t: 'health', health: target.health, armor: armorPoints(target.inventory) }); }
+      break;
+    }
     case 'dim': {
       const dim = String(value || '').toLowerCase();
       const map = { overworld: 'overworld', world: 'overworld', мир: 'overworld', nether: 'nether', ад: 'nether', hell: 'nether', end: 'end', энд: 'end' };
@@ -363,7 +465,7 @@ function handleCommand(ws, c, text) {
   const parseDim = (s) => ({ overworld: 'overworld', world: 'overworld', мир: 'overworld', nether: 'nether', ад: 'nether', hell: 'nether', end: 'end', энд: 'end' }[String(s || '').toLowerCase()]);
   switch (cmd) {
     case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn' + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /dim [ник] мир|ад|энд' : ''));
+      reply('Команды: /login <пароль>, /list, /spawn' + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
       break;
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
@@ -384,6 +486,11 @@ function handleCommand(ws, c, text) {
     case 'op': res(adminAction(c.key, 'admin', parts[1], true)); break;
     case 'deop': res(adminAction(c.key, 'admin', parts[1], false)); break;
     case 'give': case 'выдать': res(adminAction(c.key, 'give', parts[1], parts.slice(2).join('_') || parts[2])); break;
+    case 'heal': case 'хил': {
+      const who = parts[1] || c.rec.nick;
+      res(adminAction(c.key, 'heal', who, true));
+      break;
+    }
     case 'dim': case 'измерение': {
       const a = parts[1], b = parts[2];
       const d1 = parseDim(a), d2 = parseDim(b);
@@ -422,12 +529,12 @@ wss.on('connection', (ws) => {
       if (!rec) {
         rec = players[key] = { nick, coins: 0, admin: false, owner: false, creative: false, flight: false, inventory: {}, pos: null, dim: 'overworld', posByDim: {}, created: Date.now() };
       }
-      rec.inventory = rec.inventory || {};
       rec.posByDim = rec.posByDim || {};
       rec.dim = isDim(rec.dim) ? rec.dim : 'overworld';
       rec.tokenHash = sha(token);
       if (first || pwOk) { rec.owner = true; rec.admin = true; }
       rec.lastSeen = Date.now();
+      ensureInv(rec);
       giveKit(rec);
       scheduleSave();
       const dim = rec.dim;
@@ -436,7 +543,7 @@ wss.on('connection', (ws) => {
       clients.set(ws, c);
       const w = W(dim);
       send(ws, { t: 'welcome', id: c.id, dim, seed: w.data.seed, edits: w.data.edits, player: publicState(rec), pos: c.pos, players: othersIn(dim, c), spawn: spawnPoint(dim) });
-      broadcast({ t: 'pjoin', id: c.id, nick: rec.nick, pos: c.pos, admin: rec.admin, owner: !!rec.owner, creative: rec.creative, dim }, ws, dim);
+      broadcast({ t: 'pjoin', id: c.id, nick: rec.nick, pos: c.pos, admin: rec.admin, owner: !!rec.owner, creative: rec.creative, dim, armor: armorIds(rec) }, ws, dim);
       sysChat(`${rec.nick} зашёл(ла) в игру`, 'join');
       if (first) send(ws, { t: 'chat', sys: true, kind: 'admin', text: 'Вы первый игрок — теперь вы владелец и администратор сервера! Нажмите P, чтобы открыть админ-панель.' });
       pushAdminLists();
@@ -453,6 +560,7 @@ wss.on('connection', (ws) => {
         p.ry = num(m.ry); p.rx = num(m.rx);
         p.moving = !!m.mv; p.fly = !!m.fl;
         c.dirty = true;
+        tickSurvival(c);
         break;
       }
       case 'break': {
@@ -464,7 +572,7 @@ wss.on('connection', (ws) => {
         if (!near || id === B.AIR || def?.liquid || (def?.unbreakable && !c.rec.creative) || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) {
           return send(ws, { t: 'block', dim: c.dim, x, y, z, id });
         }
-        const tool = c.rec.creative ? (m.tool || 0) : (Number.isInteger(m.tool) && (c.rec.inventory[m.tool] > 0) ? m.tool : 0);
+        const tool = toolForBreak(c.rec, m);
         let nb = B.AIR;
         if (id !== B.LAVA && y <= 20) for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
           const n = w.getBlock(x + dx, y + dy, z + dz);
@@ -477,11 +585,10 @@ wss.on('connection', (ws) => {
         if (!c.rec.creative) {
           let drop = dropFor(id, tool, false);
           if (id === B.GRAVEL && drop === B.GRAVEL && Math.random() < 0.15) drop = I.FLINT;
-          if (drop) {
-            addInv(c.rec, drop, 1);
-            pushInv(ws, c.rec);
-            scheduleSave();
-          }
+          if (drop) addInv(c.rec, drop, 1);
+          if (isTool(tool) || tool === I.FLINT_STEEL) wearItem(c.rec.inventory, tool, 1);
+          pushInv(ws, c.rec);
+          scheduleSave();
         }
         break;
       }
@@ -493,7 +600,7 @@ wss.on('connection', (ws) => {
         const inside = x >= 0 && z >= 0 && x < WORLD_SIZE && z < WORLD_SIZE && y >= 0 && y < HEIGHT;
         if (!inside || !near || !PLACEABLE.includes(id) || (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL)) return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur });
         if (!c.rec.creative) {
-          if (!(c.rec.inventory[id] > 0)) { pushInv(ws, c.rec); return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur }); }
+          if (countOf(c.rec.inventory, id) < 1) { pushInv(ws, c.rec); return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur }); }
           addInv(c.rec, id, -1);
           pushInv(ws, c.rec);
         }
@@ -507,7 +614,13 @@ wss.on('connection', (ws) => {
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
         if (!near) return;
         const id = w.getBlock(x, y, z);
-        const item = c.rec.creative ? (m.item || 0) : (Number.isInteger(m.item) && (c.rec.inventory[m.item] > 0 || m.item === 0) ? m.item : 0);
+        const item = c.rec.creative ? (m.item || 0) : (Number.isInteger(m.item) && (countOf(c.rec.inventory, m.item) > 0 || m.item === 0) ? m.item : 0);
+        if (id === B.CRAFTING_TABLE) {
+          c.rec.workOpen = true;
+          send(ws, { t: 'workbench', open: true });
+          pushInv(ws, c.rec);
+          return;
+        }
         if (id === B.END_PORTAL || id === B.PORTAL) { travelThrough(c, id, { x, z }); return; }
         const canLight = c.rec.creative || item === I.FLINT_STEEL || item === 0;
         if (canLight) {
@@ -550,6 +663,57 @@ wss.on('connection', (ws) => {
       case 'adminList': {
         if (c.rec.admin) send(ws, { t: 'adminList', players: adminList() });
         else send(ws, { t: 'adminResult', ok: false, error: 'У вас нет прав администратора' });
+        break;
+      }
+      case 'sel': {
+        c.rec.sel = Math.max(0, Math.min(8, m.sel | 0));
+        break;
+      }
+      case 'invClick': {
+        ensureInv(c.rec);
+        const where = String(m.where || '');
+        const index = m.index | 0;
+        const button = m.button | 0;
+        const shift = !!m.shift;
+        if (where === 'work' || where === 'wresult') {
+          if (!c.rec.workOpen && !c.rec.creative) return;
+        }
+        const before = armorIds(c.rec).join();
+        const r = clickSlot(c.rec.inventory, c.rec.cursor, where, index, button, shift);
+        c.rec.cursor = r.cursor || null;
+        pushInv(ws, c.rec);
+        if (armorIds(c.rec).join() !== before) broadcastArmor(c);
+        scheduleSave();
+        break;
+      }
+      case 'invClose': {
+        ensureInv(c.rec);
+        returnCraftItems(c.rec.inventory);
+        if (c.rec.cursor) {
+          const left = c.rec.cursor.n - addToInv(c.rec.inventory, c.rec.cursor.id, c.rec.cursor.n, c.rec.cursor.dur);
+          c.rec.cursor = left > 0 ? stack(c.rec.cursor.id, left, c.rec.cursor.dur) : null;
+        }
+        c.rec.workOpen = false;
+        pushInv(ws, c.rec);
+        scheduleSave();
+        break;
+      }
+      case 'invCreative': {
+        if (!c.rec.creative) return;
+        const id = parseItem(m.id);
+        if (!Number.isInteger(id) || id === B.AIR || (!ITEMS[id] && !BLOCKS[id])) return;
+        const n = m.button === 2 ? 1 : maxStack(id);
+        c.rec.cursor = stack(id, n);
+        pushInv(ws, c.rec);
+        break;
+      }
+      case 'setHotbar': {
+        if (!c.rec.creative) return;
+        const i = Math.max(0, Math.min(8, m.index | 0));
+        const id = parseItem(m.id);
+        if (!Number.isInteger(id) || id === 0) { c.rec.inventory.hotbar[i] = null; }
+        else if (ITEMS[id] || BLOCKS[id]) c.rec.inventory.hotbar[i] = stack(id, maxStack(id) > 1 ? 64 : 1);
+        pushInv(ws, c.rec);
         break;
       }
       case 'ping': send(ws, { t: 'pong', ts: m.ts }); break;

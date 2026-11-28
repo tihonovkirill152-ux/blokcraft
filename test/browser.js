@@ -101,6 +101,13 @@ await a.evaluate(() => { const g = window.__game; g.P.flying = true; g.P.pos.y +
 await a.waitForTimeout(1200);
 await a.screenshot({ path: '/workspace/blokcraft-nether.png' });
 check('измерение Ад загрузилось без ошибок консоли', true);
+await a.evaluate(() => { document.getElementById('pause')?.classList.add('hidden'); document.getElementById('adminPanel')?.classList.add('hidden'); });
+await a.keyboard.press('KeyE');
+await a.waitForSelector('#inventory:not(.hidden) #invMain .slot');
+const invd = await a.evaluate(() => ({ main: document.querySelectorAll('#invMain .slot').length, hb: document.querySelectorAll('#invHotbar .slot').length, armor: document.querySelectorAll('#armorCol .slot').length, hearts: document.querySelectorAll('#hearts .h').length }));
+check('инвентарь на компьютере: 27+9+4 слота', invd.main === 27 && invd.hb === 9 && invd.armor === 4);
+await a.screenshot({ path: '/workspace/blokcraft-inventory.png' });
+await a.keyboard.press('Escape');
 
 // горизонтальный телефон
 const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
@@ -120,6 +127,13 @@ await m.screenshot({ path: '/workspace/blokcraft-landscape.png' });
 const box = await m.evaluate(() => { const r = document.getElementById('hotbar').getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, h: innerHeight, dim: window.__game.dim }; });
 console.log('  landscape hotbar', box);
 check('альбомный кадр 844×390, хотбар на экране', box.w === 844 && box.h === 390 && box.l >= 0 && box.r <= box.w + 1);
+await m.locator('[data-k="inv"]').tap().catch(() => {});
+await m.evaluate(() => { const el = document.getElementById('inventory'); if (el.classList.contains('hidden')) document.querySelector('#touch button[data-k="inv"]')?.click(); });
+await m.waitForSelector('#inventory:not(.hidden) #invMain .slot');
+await m.waitForTimeout(400);
+await m.screenshot({ path: '/workspace/blokcraft-inventory-mobile.png' });
+const invm = await m.evaluate(() => ({ main: document.querySelectorAll('#invMain .slot').length, hb: document.querySelectorAll('#invHotbar .slot').length, armor: document.querySelectorAll('#armorCol .slot').length }));
+check('на телефоне инвентарь 27+9+4', invm.main === 27 && invm.hb === 9 && invm.armor === 4);
 await ctx.close();
 
 check('нет ошибок в консоли', errors.length === 0);

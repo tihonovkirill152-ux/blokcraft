@@ -76,6 +76,17 @@ T[27] = paint((x, y, r) => { const w = Math.sin(x * 0.8 + y * 0.5) * 40; return 
 // 28 портал в Энд
 T[28] = paint((x, y, r) => { if (r() < 0.08) return rgb(200, 220, 255, 255); return rgb(10, 8, 25, 220); }, 31);
 
+
+// 29 верстак сбоку, 30 верстак сверху
+T[29] = paint((x, y, r) => { if (y < 3) return jitter(rgb(140, 100, 55), r, 15); return T[9][y * 16 + x]; }, 32);
+T[30] = paint((x, y, r) => { if (x % 5 === 0 || y % 5 === 0) return rgb(90, 60, 30); return jitter(rgb(170, 130, 75), r, 18); }, 33);
+// 31 золотая руда
+T[31] = paint((x, y, r) => { const base = T[3][y * 16 + x]; if (r() < 0.16) return jitter(rgb(250, 210, 50), r, 20); return base; }, 34);
+// 32 древние обломки
+T[32] = paint((x, y, r) => { const v = r(); if (v < 0.2) return rgb(90, 55, 40); return jitter(v < 0.5 ? rgb(30, 22, 20) : rgb(55, 40, 35), r, 18); }, 35);
+// 33 незеритовый блок
+T[33] = paint((x, y, r) => { if (x === 0 || y === 0) return rgb(80, 70, 75); return jitter((x + y) % 6 === 0 ? rgb(70, 55, 60) : rgb(40, 32, 36), r, 14); }, 36);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
@@ -131,7 +142,7 @@ export function crackTextures() {
 import { I, ITEMS, isTool } from './items.js';
 
 const MAT = {
-  wood: [154, 110, 62], stone: [140, 140, 140], iron: [216, 216, 216], diamond: [50, 230, 220],
+  wood: [154, 110, 62], stone: [140, 140, 140], iron: [216, 216, 216], gold: [250, 210, 50], diamond: [50, 230, 220], netherite: [62, 52, 55],
   stick: [90, 62, 32], dark: [40, 28, 14],
 };
 function px(ctx, x, y, c) { ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x, y, 1, 1); }
@@ -170,6 +181,29 @@ export function toolIcon(id) {
     for (let y = 6; y < 11; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, MAT.iron);
   } else if (id === I.DIAMOND) {
     for (const [x, y] of [[8, 3], [7, 4], [8, 4], [9, 4], [6, 5], [7, 5], [8, 5], [9, 5], [10, 5], [7, 6], [8, 6], [9, 6], [8, 7]]) px(ctx, x, y, MAT.diamond);
+  } else if (id === I.GOLD_INGOT) {
+    for (let y = 6; y < 11; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, MAT.gold);
+  } else if (id === I.NETHERITE_SCRAP) {
+    for (const [x, y] of [[5, 6], [6, 5], [7, 6], [8, 7], [9, 6], [10, 8], [6, 8], [8, 9]]) px(ctx, x, y, [80, 55, 45]);
+  } else if (id === I.NETHERITE_INGOT) {
+    for (let y = 6; y < 11; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, MAT.netherite);
+  } else if (it.armor) {
+    const m = MAT[it.tier] || MAT.iron;
+    if (it.armorSlot === 0) {
+      for (let x = 4; x <= 11; x++) px(ctx, x, 3, m);
+      for (let y = 4; y <= 8; y++) { px(ctx, 4, y, m); px(ctx, 11, y, m); }
+      for (let x = 4; x <= 11; x++) px(ctx, x, 8, m);
+    } else if (it.armorSlot === 1) {
+      for (let y = 3; y <= 12; y++) for (let x = 4; x <= 11; x++) {
+        if (y < 6 && x > 5 && x < 10) continue;
+        px(ctx, x, y, m);
+      }
+    } else if (it.armorSlot === 2) {
+      for (let y = 3; y <= 13; y++) { px(ctx, 4, y, m); px(ctx, 5, y, m); px(ctx, 10, y, m); px(ctx, 11, y, m); }
+      for (let x = 4; x <= 11; x++) px(ctx, x, 3, m);
+    } else {
+      for (let y = 9; y <= 13; y++) { px(ctx, 4, y, m); px(ctx, 5, y, m); px(ctx, 10, y, m); px(ctx, 11, y, m); }
+    }
   } else if (it.tool) {
     const m = MAT[it.tier] || MAT.wood;
     handle(ctx, 3, 14, 9, 6, MAT.stick);

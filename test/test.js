@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import WebSocket from 'ws';
 import { createGenerator, B, findPortalFrame, portalCells } from '../public/js/worldgen.js';
-import { I, dropFor, canHarvest, breakMultiplier, applyCraft, RECIPES, STARTER } from '../public/js/items.js';
+import { I, dropFor, canHarvest, breakMultiplier, applyCraft, RECIPES, STARTER, emptyInv, stack, clickSlot, shiftMove, peekCraft, damageAfterArmor, armorPoints, countOf, addToInv, migrateInv, TIER } from '../public/js/items.js';
 
 const PORT = 3100 + Math.floor(Math.random() * 500);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-test-'));
@@ -33,7 +33,8 @@ class Client {
         if (m.t === 'welcome') { this.welcome = m; this.state = m.player; res(m); }
         if (m.t === 'joinError') res(m);
         if (m.t === 'state') this.state = m.player;
-        if (m.t === 'inv') this.state.inventory = m.inventory;
+        if (m.t === 'inv') { this.state.inventory = m.inventory; if (m.bag) this.state.bag = m.bag; this.state.cursor = m.cursor; if (m.health != null) this.state.health = m.health; }
+        if (m.t === 'health') this.state.health = m.health;
         if (m.t === 'dimension') this.dim = m.dim;
         this.waiters = this.waiters.filter((w) => { if (w.f(m)) { w.res(m); return false; } return true; });
       });
@@ -208,6 +209,125 @@ check('админ /give выдаёт инструмент', (B2.state.inventory[
 B2.send({ t: 'chat', text: '/give Кирилл stick' });
 await sleep(200);
 check('не-админ /give отклоняется', (A.state.inventory[I.STICK] || 0) === sticks0 + 4);
+
+
+console.log('Инвентарь, верстак, броня, незерит');
+check('золотая кирка быстрая, но не добывает железо', TIER.gold.speed > TIER.diamond.speed && !canHarvest(I.GOLD_PICK, B.IRON_ORE, false) && canHarvest(I.GOLD_PICK, B.STONE, false));
+check('незеритовая кирка быстрее алмазной и добывает древние обломки', TIER.netherite.speed > TIER.diamond.speed && canHarvest(I.NETH_PICK, B.ANCIENT_DEBRIS, false) && canHarvest(I.DIA_PICK, B.ANCIENT_DEBRIS, false));
+{
+  const inv = emptyInv();
+  inv.work[0] = stack(I.IRON_INGOT); inv.work[1] = stack(I.IRON_INGOT); inv.work[2] = stack(I.IRON_INGOT);
+  inv.work[4] = stack(I.STICK); inv.work[7] = stack(I.STICK);
+  check('рецепт железной кирки на верстаке 3×3', peekCraft(inv, true)?.id === I.IRON_PICK);
+  check('в сетке 2×2 кирка не крафтится', peekCraft(inv, false) == null);
+  const r = clickSlot(inv, null, 'wresult', 0, 0, false);
+  check('клик по результату верстака выдаёт кирку', r.cursor?.id === I.IRON_PICK && !inv.work[0]);
+}
+{
+  const inv = emptyInv();
+  inv.work[0] = stack(I.IRON_INGOT); inv.work[1] = stack(I.IRON_INGOT); inv.work[2] = stack(I.IRON_INGOT);
+  inv.work[3] = stack(I.IRON_INGOT); inv.work[5] = stack(I.IRON_INGOT);
+  check('рецепт железного шлема на верстаке', peekCraft(inv, true)?.id === I.IRON_HELM);
+}
+{
+  const inv = emptyInv();
+  inv.work[0] = stack(I.DIA_PICK); inv.work[1] = stack(I.NETHERITE_INGOT);
+  check('улучшение алмазной кирки до незеритовой', peekCraft(inv, true)?.id === I.NETH_PICK);
+}
+{
+  const iron = emptyInv();
+  iron.armor[0] = stack(I.IRON_HELM); iron.armor[1] = stack(I.IRON_CHEST); iron.armor[2] = stack(I.IRON_LEGS); iron.armor[3] = stack(I.IRON_BOOTS);
+  check('полная железная броня даёт 15 очков', armorPoints(iron) === 15);
+  check('броня снижает урон (10 → меньше 10)', damageAfterArmor(10, iron) < 10 && damageAfterArmor(10, emptyInv()) === 10);
+}
+{
+  const inv = emptyInv(); inv.slots[0] = stack(B.DIRT, 64); inv.slots[1] = stack(B.DIRT, 10);
+  check('shift-клик переносит стопку в хотбар', shiftMove(inv, 'slots', 1) && inv.hotbar[0]?.n === 10 && !inv.slots[1]);
+}
+
+const bag0 = A.state.bag;
+check('сервер отдаёт инвентарь слотами (27+9+4)', !!bag0 && bag0.slots.length === 27 && bag0.hotbar.length === 9 && bag0.armor.length === 4);
+const pickSlot = bag0.hotbar.findIndex((st) => st && st.id === I.WOOD_PICK);
+check('кирка в хотбаре после набора', pickSlot >= 0);
+A.send({ t: 'invClick', where: 'hotbar', index: pickSlot, button: 0 });
+await A.wait((m) => m.t === 'inv');
+check('клик поднимает предмет в курсор', A.state.cursor && A.state.cursor.id === I.WOOD_PICK && !A.state.bag.hotbar[pickSlot]);
+A.send({ t: 'invClick', where: 'slots', index: 5, button: 0 });
+await A.wait((m) => m.t === 'inv');
+check('клик кладёт предмет в сетку инвентаря', A.state.bag.slots[5]?.id === I.WOOD_PICK && !A.state.cursor);
+A.send({ t: 'invClick', where: 'slots', index: 5, shift: true });
+await A.wait((m) => m.t === 'inv');
+check('shift-клик возвращает кирку в хотбар', A.state.bag.hotbar.some((st) => st && st.id === I.WOOD_PICK) && !A.state.bag.slots[5]);
+
+const n0 = A.state.inventory[I.NETH_PICK] || 0;
+A.send({ t: 'admin', action: 'give', target: 'Кирилл', value: I.DIA_PICK });
+await A.wait((m) => m.t === 'inv');
+A.send({ t: 'admin', action: 'give', target: 'Кирилл', value: I.NETHERITE_INGOT });
+await A.wait((m) => m.t === 'inv');
+A.send({ t: 'craft', recipe: 'netherite_pick' });
+await A.wait((m) => m.t === 'inv');
+check('крафт-улучшение: алмазная кирка + незеритовый слиток', (A.state.inventory[I.NETH_PICK] || 0) === n0 + 1);
+
+for (const id of [I.IRON_HELM, I.IRON_CHEST, I.IRON_LEGS, I.IRON_BOOTS]) {
+  A.send({ t: 'admin', action: 'give', target: 'Кирилл', value: id });
+  await A.wait((m) => m.t === 'inv');
+}
+for (const where of ['hotbar', 'slots']) {
+  const arr = A.state.bag[where];
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] && [I.IRON_HELM, I.IRON_CHEST, I.IRON_LEGS, I.IRON_BOOTS].includes(arr[i].id)) {
+      A.send({ t: 'invClick', where, index: i, shift: true });
+      await A.wait((m) => m.t === 'inv');
+    }
+  }
+}
+check('shift-клик надевает полный железный комплект', A.state.bag.armor.filter((st) => st).length === 4 && armorPoints(A.state.bag) === 15);
+
+A.send({ t: 'admin', action: 'flight', target: 'Кирилл', value: false });
+await A.wait((m) => m.t === 'state');
+A.send({ t: 'admin', action: 'creative', target: 'Кирилл', value: false });
+await A.wait((m) => m.t === 'state' && m.player.creative === false);
+A.send({ t: 'pos', x: x + 0.5, y: h + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+await sleep(50);
+A.send({ t: 'admin', action: 'heal', target: 'Кирилл', value: true });
+await A.wait((m) => m.t === 'health' && m.health === 20, 1500);
+const htP = A.wait((m) => m.t === 'health' || (m.t === 'inv' && m.health != null && m.health < 20), 2500);
+A.send({ t: 'pos', x: x + 0.5, y: h + 20, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+await sleep(80);
+A.send({ t: 'pos', x: x + 0.5, y: h + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+await htP;
+await sleep(80);
+const hpA = A.state.health;
+check('падение в броне наносит урон, но не убивает', hpA != null && hpA < 20 && hpA > 0);
+const dmgA = 20 - (hpA ?? 20);
+
+A.send({ t: 'admin', action: 'creative', target: 'Гость', value: false });
+A.send({ t: 'admin', action: 'flight', target: 'Гость', value: false });
+await B2.wait((m) => m.t === 'state', 1500);
+const hB = gen.heightAt(x + 2, z);
+B2.send({ t: 'pos', x: x + 2.5, y: hB + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+await sleep(50);
+A.send({ t: 'admin', action: 'heal', target: 'Гость', value: true });
+await B2.wait((m) => m.t === 'health' && m.health === 20, 1500);
+const ht2P = B2.wait((m) => m.t === 'health' || (m.t === 'inv' && m.health != null && m.health < 20), 2500);
+B2.send({ t: 'pos', x: x + 2.5, y: hB + 20, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+await sleep(80);
+B2.send({ t: 'pos', x: x + 2.5, y: hB + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+await ht2P;
+await sleep(80);
+const hpB = B2.state.health;
+const dmgB = 20 - (hpB ?? 20);
+check('без брони падение наносит больше урона', hpB != null && hpB < 20 && dmgB > dmgA);
+A.send({ t: 'admin', action: 'flight', target: 'Гость', value: true });
+await B2.wait((m) => m.t === 'state' && m.player.flight === true, 1500);
+
+B2.send({ t: 'chat', text: '/give Гость netherite_helmet' });
+await sleep(200);
+check('не-админ не выдаёт незеритовую броню', !((B2.state.inventory || {})[I.NETH_HELM]));
+const gv2 = B2.wait((m) => m.t === 'inv');
+A.send({ t: 'chat', text: '/give Гость netherite_helmet' });
+await gv2;
+check('админ /give выдаёт незеритовый шлем', (B2.state.inventory[I.NETH_HELM] || 0) >= 1);
 
 console.log('Измерения');
 const dimA = A.wait((m) => m.t === 'dimension' && m.dim === 'nether');

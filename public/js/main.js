@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE } from './worldgen.js';
 import { makeAtlas, blockIcon, crackTextures, COLS, ROWS, toolIcon } from './textures.js';
-import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool } from './items.js';
+import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
 
 const $ = (id) => document.getElementById(id);
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -13,10 +13,32 @@ const chunks = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
 const meshes = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
 const dirty = new Set();
 const remotes = new Map();
-const hotbar = [I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD, I.FLINT_STEEL, B.PLANKS, B.COBBLE, B.DIRT, B.STONE];
+let bag = emptyInv();
+let cursor = null;
+let health = MAX_HEALTH;
+let workOpen = false;
 let currentDim = 'overworld'; let portalTimer = 0;
 let sel = 0;
 let inventory = {};
+let creativeTab = 'blocks';
+let creativeQuery = '';
+function held() { return bag.hotbar[sel]; }
+function heldId() { return held()?.id || 0; }
+function applyBag(m, player) {
+  const src = m?.bag || player?.bag || (player?.inventory && player.inventory.slots ? player.inventory : null);
+  if (src) bag = migrateInv(src);
+  if (m?.inventory && !m.inventory.slots) inventory = m.inventory;
+  else if (player?.inventory && !player.inventory.slots) inventory = player.inventory;
+  else inventory = countsOf(bag);
+  if (m && 'cursor' in m) cursor = m.cursor;
+  else if (player && 'cursor' in player) cursor = player.cursor;
+  if (m?.health != null) health = m.health;
+  else if (player?.health != null) health = player.health;
+  if (m?.sel != null) sel = m.sel;
+  if (m?.workOpen != null) workOpen = !!m.workOpen;
+  else if (player?.workOpen != null) workOpen = !!player.workOpen;
+  if (me) { me.inventory = inventory; me.bag = bag; me.health = health; }
+}
 const keys = {};
 let uiOpen = null; // 'chat' | 'inv' | 'admin' | null
 let adminPlayers = [];
@@ -306,7 +328,8 @@ handItem.position.set(0.42, -0.32, -0.7); handItem.rotation.set(0.25, -0.7, -0.5
 camera.add(handItem);
 let swing = 0;
 function updateHand() {
-  const id = hotbar[sel];
+  const id = heldId();
+  if (!id) { hand.visible = false; handItem.visible = false; return; }
   if (ITEMS[id] || !BLOCKS[id]?.tex) {
     hand.visible = false; handItem.visible = true;
     if (handItem.material.map) handItem.material.map.dispose();
@@ -320,17 +343,17 @@ function updateHand() {
 
 // ======================= Ломание/установка =======================
 let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, placeCooldown = 0;
-function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(hotbar[sel], id)); }
+function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id)); }
 
 function doBreak(t) {
   if (BLOCKS[t.id].unbreakable && !creative()) return;
   setBlockLocal(t.x, t.y, t.z, B.AIR);
-  send({ t: 'break', x: t.x, y: t.y, z: t.z, tool: hotbar[sel] });
+  send({ t: 'break', x: t.x, y: t.y, z: t.z, tool: heldId() });
   swing = 1;
 }
 function doPlace(t) {
-  const id = hotbar[sel];
-  if (ITEMS[id] || !PLACEABLE.includes(id) || t.id === B.PORTAL || t.id === B.END_PORTAL) {
+  const id = heldId();
+  if (t.id === B.CRAFTING_TABLE || t.id === B.PORTAL || t.id === B.END_PORTAL || ITEMS[id] || !PLACEABLE.includes(id)) {
     send({ t: 'use', x: t.x, y: t.y, z: t.z, item: id });
     swing = 1;
     return;
@@ -339,13 +362,13 @@ function doPlace(t) {
   if (y < 0 || y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return;
   const cur = getBlock(x, y, z);
   if (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL) return;
-  if (!creative() && !(inventory[id] > 0)) { toast('Нет блоков «' + itemName(id) + '» — добудьте их!', true); return; }
+  if (!creative() && countOf(bag, id) < 1) { toast('Нет блоков «' + itemName(id) + '» — добудьте их!', true); return; }
   // не ставим блок в себя
   const p = P.pos;
   if (x + 1 > p.x - PW && x < p.x + PW && z + 1 > p.z - PW && z < p.z + PW && y + 1 > p.y && y < p.y + PH) return;
   for (const r of remotes.values()) { const q = r.target; if (x + 1 > q.x - PW && x < q.x + PW && z + 1 > q.z - PW && z < q.z + PW && y + 1 > q.y && y < q.y + PH) return; }
   setBlockLocal(x, y, z, id);
-  if (!creative()) { inventory[id]--; if (inventory[id] <= 0) delete inventory[id]; me.inventory = inventory; renderHotbar(); }
+  if (!creative()) { const st = bag.hotbar[sel]; if (st && st.id === id) { st.n--; if (st.n <= 0) bag.hotbar[sel] = null; } else { /* сервер спишет */ } inventory = countsOf(bag); me.inventory = inventory; renderHotbar(); renderVitals(); }
   send({ t: 'place', x, y, z, id });
   swing = 1;
 }
@@ -406,8 +429,9 @@ const FACE_TEX = faceTexture();
 function makeAvatar(info) {
   const g = new THREE.Group();
   const skin = new THREE.MeshLambertMaterial({ color: 0xc8956b });
-  const shirt = new THREE.MeshLambertMaterial({ color: hashColor(info.nick) });
-  const pants = new THREE.MeshLambertMaterial({ color: 0x2b3a8c });
+  const shirtColor = hashColor(info.nick), pantsColor = 0x2b3a8c;
+  const shirt = new THREE.MeshLambertMaterial({ color: shirtColor });
+  const pants = new THREE.MeshLambertMaterial({ color: pantsColor });
   const hair = new THREE.MeshLambertMaterial({ color: 0x4a2f1b });
   const box = (w, h, d, mat, x, y, z, pivotTop) => {
     const geo = new THREE.BoxGeometry(w, h, d);
@@ -416,18 +440,38 @@ function makeAvatar(info) {
   };
   const legL = box(0.25, 0.75, 0.25, pants, -0.125, 0.75, 0, true);
   const legR = box(0.25, 0.75, 0.25, pants, 0.125, 0.75, 0, true);
-  box(0.5, 0.75, 0.25, shirt, 0, 1.125, 0);
+  const body = box(0.5, 0.75, 0.25, shirt, 0, 1.125, 0);
   const armL = box(0.25, 0.75, 0.25, skin, -0.375, 1.5, 0, true);
   const armR = box(0.25, 0.75, 0.25, skin, 0.375, 1.5, 0, true);
-  const headMats = [hair, hair, hair, skin, new THREE.MeshLambertMaterial({ map: FACE_TEX }), hair];
   // порядок граней BoxGeometry: +x, -x, +y, -y, +z, -z; лицо смотрит в -z (вперёд)
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), [hair, hair, hair, skin, hair, new THREE.MeshLambertMaterial({ map: FACE_TEX })]);
   head.position.y = 1.75; g.add(head);
-  void headMats;
+  const helmMat = new THREE.MeshLambertMaterial({ color: 0xc0c0c0 });
+  const helm = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.56), helmMat);
+  helm.position.y = 1.95; helm.visible = false; g.add(helm);
+  const bootL = box(0.28, 0.16, 0.28, new THREE.MeshLambertMaterial({ color: 0x444 }), -0.125, 0.08, 0);
+  const bootR = box(0.28, 0.16, 0.28, new THREE.MeshLambertMaterial({ color: 0x444 }), 0.125, 0.08, 0);
+  bootL.visible = bootR.visible = false;
   const label = nameSprite(info.nick, info.admin);
   g.add(label);
   scene.add(g);
-  return { group: g, legL, legR, armL, armR, head, label, phase: 0 };
+  const av = { group: g, legL, legR, armL, armR, head, body, shirt, pants, shirtColor, pantsColor, helm, helmMat, bootL, bootR, label, phase: 0 };
+  applyAvatarArmor(av, info.armor);
+  return av;
+}
+function applyAvatarArmor(av, armor) {
+  if (!av) return;
+  const [h, c, l, b] = armor || [0, 0, 0, 0];
+  if (c && ITEMS[c]?.color != null) av.body.material.color.setHex(ITEMS[c].color);
+  else av.body.material.color.setHex(av.shirtColor);
+  if (l && ITEMS[l]?.color != null) { av.legL.material.color.setHex(ITEMS[l].color); av.legR.material.color.setHex(ITEMS[l].color); }
+  else { av.legL.material.color.setHex(av.pantsColor); av.legR.material.color.setHex(av.pantsColor); }
+  if (h && ITEMS[h]?.color != null) { av.helm.visible = true; av.helmMat.color.setHex(ITEMS[h].color); }
+  else av.helm.visible = false;
+  if (b && ITEMS[b]?.color != null) {
+    av.bootL.visible = av.bootR.visible = true;
+    av.bootL.material.color.setHex(ITEMS[b].color); av.bootR.material.color.setHex(ITEMS[b].color);
+  } else av.bootL.visible = av.bootR.visible = false;
 }
 if (!scene.userData.lights) {
   scene.add(new THREE.AmbientLight(0xffffff, 1.6));
@@ -467,50 +511,159 @@ for (const id of PLACEABLE) icons[id] = blockIcon(atlasCanvas, BLOCKS[id]);
 for (const id of Object.keys(ITEMS).map(Number)) icons[id] = toolIcon(id);
 function iconSrc(id) { return icons[id] || (BLOCKS[id]?.tex ? (icons[id] = blockIcon(atlasCanvas, BLOCKS[id])) : (icons[id] = toolIcon(id))); }
 function iconFor(id) { const c = document.createElement('canvas'); c.width = c.height = 48; const src = iconSrc(id); if (src) c.getContext('2d').drawImage(src, 0, 0); return c; }
+function durBar(st) {
+  const md = maxDur(st.id);
+  if (!md || st.dur == null || st.dur >= md) return '';
+  const p = Math.max(0, st.dur / md);
+  const col = p > 0.5 ? '#6c3' : p > 0.2 ? '#fc3' : '#e33';
+  return `<span class="dur"><i style="width:${(p * 100).toFixed(0)}%;background:${col}"></i></span>`;
+}
+function fillSlot(el, st, opts = {}) {
+  el.innerHTML = '';
+  el.className = 'slot' + (opts.sel ? ' sel' : '') + (!st ? ' empty' : '');
+  if (opts.num) el.insertAdjacentHTML('beforeend', `<span class="num">${opts.num}</span>`);
+  if (opts.ph && !st) el.title = opts.ph;
+  if (!st) return;
+  el.appendChild(iconFor(st.id));
+  if (st.n > 1) el.insertAdjacentHTML('beforeend', `<span class="cnt">${st.n}</span>`);
+  el.insertAdjacentHTML('beforeend', durBar(st));
+  el.title = itemName(st.id) + (st.dur != null && maxDur(st.id) ? ` (${st.dur}/${maxDur(st.id)})` : '');
+}
+function makeSlot(st, opts, onDown) {
+  const d = document.createElement('div');
+  fillSlot(d, st, opts);
+  const go = (e) => { e.preventDefault(); e.stopPropagation(); onDown(e); };
+  d.addEventListener('pointerdown', go);
+  d.addEventListener('contextmenu', (e) => e.preventDefault());
+  return d;
+}
 function renderHotbar() {
   const hb = $('hotbar'); hb.innerHTML = '';
-  hotbar.forEach((id, i) => {
-    const d = document.createElement('div');
-    const cnt = inventory[id] || 0;
-    d.className = 'slot' + (i === sel ? ' sel' : '') + (!creative() && !cnt ? ' empty' : '');
-    d.appendChild(iconFor(id));
-    d.insertAdjacentHTML('beforeend', `<span class="num">${i + 1}</span>` + (!creative() ? `<span class="cnt">${cnt}</span>` : ''));
-    d.onclick = () => select(i);
-    hb.appendChild(d);
-  });
+  for (let i = 0; i < 9; i++) {
+    const st = bag.hotbar[i];
+    hb.appendChild(makeSlot(st, { sel: i === sel, num: i + 1 }, () => select(i)));
+  }
 }
 let nameTimer = 0;
 function select(i) {
   sel = (i + 9) % 9; renderHotbar(); updateHand();
-  const bn = $('blockName'); bn.textContent = itemName(hotbar[sel]); bn.style.opacity = 1;
+  if (started) send({ t: 'sel', sel });
+  const bn = $('blockName');
+  const id = heldId();
+  bn.textContent = id ? itemName(id) : ''; bn.style.opacity = id ? 1 : 0;
   clearTimeout(nameTimer); nameTimer = setTimeout(() => (bn.style.opacity = 0), 1500);
 }
-function renderInventory() {
-  const g = $('invGrid'); g.innerHTML = '';
-  const list = [...PLACEABLE, ...Object.keys(ITEMS).map(Number)];
-  for (const id of list) {
-    const cnt = inventory[id] || 0;
-    if (!creative() && !cnt) continue;
-    const d = document.createElement('div');
-    d.className = 'slot';
-    d.title = itemName(id);
-    d.appendChild(iconFor(id));
-    d.insertAdjacentHTML('beforeend', `<span class="cnt">${creative() ? '∞' : cnt}</span>`);
-    d.onclick = () => { hotbar[sel] = id; renderHotbar(); updateHand(); toast(`Слот ${sel + 1}: ${itemName(id)}`); };
-    g.appendChild(d);
+function slotAction(where, index, e) {
+  const button = e.button || 0;
+  const shift = !!e.shiftKey;
+  send({ t: 'invClick', where, index, button, shift });
+  const r = clickSlot(bag, cursor, where, index, button, shift);
+  cursor = r.cursor || null;
+  inventory = countsOf(bag);
+  if (me) { me.inventory = inventory; me.bag = bag; }
+  renderInventory(); renderHotbar(); renderCursor(); renderVitals(); updateHand();
+}
+function renderPreview() {
+  const box = $('playerPreview'); if (!box) return;
+  box.innerHTML = '';
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128; const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  const skin = '#c8956b', shirt = '#3a6', pants = '#2b3a8c';
+  const arm = bag.armor;
+  const col = (st, fb) => st && ITEMS[st.id]?.color != null ? '#' + ITEMS[st.id].color.toString(16).padStart(6, '0') : fb;
+  ctx.fillStyle = skin; ctx.fillRect(22, 8, 20, 20);
+  ctx.fillStyle = col(arm[0], '#4a2f1b'); ctx.fillRect(20, 4, 24, 10); // шлем/волосы
+  ctx.fillStyle = '#fff'; ctx.fillRect(24, 16, 4, 3); ctx.fillRect(36, 16, 4, 3);
+  ctx.fillStyle = col(arm[1], shirt); ctx.fillRect(18, 28, 28, 36);
+  ctx.fillStyle = skin; ctx.fillRect(8, 30, 10, 32); ctx.fillRect(46, 30, 10, 32);
+  ctx.fillStyle = col(arm[2], pants); ctx.fillRect(20, 64, 11, 40); ctx.fillRect(33, 64, 11, 40);
+  ctx.fillStyle = col(arm[3], '#333'); ctx.fillRect(18, 100, 13, 10); ctx.fillRect(33, 100, 13, 10);
+  box.appendChild(c);
+}
+function bindGrid(el, bagArr, where, cols) {
+  el.innerHTML = '';
+  for (let i = 0; i < bagArr.length; i++) {
+    el.appendChild(makeSlot(bagArr[i], {}, (e) => slotAction(where, i, e)));
   }
-  const cl = $('craftList');
-  if (cl) {
-    cl.innerHTML = '';
-    for (const r of RECIPES) {
-      const ok = canCraft(inventory, r, creative());
-      const row = document.createElement('div'); row.className = 'crecipe';
-      const need = Object.entries(r.in).map(([id, n]) => `${itemName(+id)} ×${n}`).join(', ');
-      row.innerHTML = `<div><b>${r.name}</b><div class="need">${need}</div></div>`;
-      const btn = document.createElement('button'); btn.className = 'mc-btn'; btn.textContent = 'Скрафтить'; btn.disabled = !ok;
-      btn.onclick = () => send({ t: 'craft', recipe: r.id });
-      row.appendChild(btn); cl.appendChild(row);
-    }
+}
+function renderResult(el, workbench) {
+  el.innerHTML = '';
+  const st = peekCraft(bag, workbench);
+  const d = makeSlot(st, {}, (e) => slotAction(workbench ? 'wresult' : 'result', 0, e));
+  el.appendChild(d);
+}
+function renderCreative() {
+  const box = $('creativeBox');
+  box.classList.toggle('hidden', !creative());
+  if (!creative()) return;
+  const tabs = $('creativeTabs'); tabs.innerHTML = '';
+  for (const t of CREATIVE_TABS) {
+    const b = document.createElement('button'); b.className = 'mc-btn' + (creativeTab === t.id ? ' on' : '');
+    b.textContent = t.name; b.onclick = () => { creativeTab = t.id; renderInventory(); };
+    tabs.appendChild(b);
+  }
+  const qel = $('creativeSearch');
+  if (qel && qel.value !== creativeQuery && document.activeElement !== qel) qel.value = creativeQuery;
+  const q = (qel ? qel.value : creativeQuery).trim().toLowerCase();
+  creativeQuery = q;
+  const tab = CREATIVE_TABS.find((t) => t.id === creativeTab) || CREATIVE_TABS[0];
+  let ids = tab.ids || [];
+  if (q) ids = [...PLACEABLE, ...Object.keys(ITEMS).map(Number)].filter((id) => itemName(id).toLowerCase().includes(q));
+  const list = $('creativeList'); list.innerHTML = '';
+  for (const id of ids) {
+    const st = stack(id, 1);
+    const d = makeSlot(st, {}, (e) => {
+      send({ t: 'invCreative', id, button: e.button || 0 });
+      cursor = stack(id, e.button === 2 ? 1 : maxStack(id));
+      renderCursor();
+    });
+    list.appendChild(d);
+  }
+}
+function renderInventory() {
+  $('invTitle').textContent = workOpen ? 'Верстак' : (creative() ? 'Инвентарь — креатив' : 'Инвентарь');
+  const armorPh = ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'];
+  const ac = $('armorCol'); ac.innerHTML = '';
+  for (let i = 0; i < 4; i++) ac.appendChild(makeSlot(bag.armor[i], { ph: armorPh[i] }, (e) => slotAction('armor', i, e)));
+  renderPreview();
+  $('craft2x2').classList.toggle('hidden', workOpen);
+  $('workBox').classList.toggle('hidden', !workOpen);
+  if (!workOpen) { bindGrid($('craftGrid'), bag.craft, 'craft'); renderResult($('craftResult'), false); }
+  else { bindGrid($('workGrid'), bag.work, 'work'); renderResult($('workResult'), true); }
+  bindGrid($('invMain'), bag.slots, 'slots');
+  const hb = $('invHotbar'); hb.innerHTML = '';
+  for (let i = 0; i < 9; i++) hb.appendChild(makeSlot(bag.hotbar[i], { sel: i === sel, num: i + 1 }, (e) => slotAction('hotbar', i, e)));
+  renderCreative();
+  renderCursor();
+}
+function renderCursor() {
+  const el = $('invCursor'); if (!el) return;
+  if (!cursor || $('inventory').classList.contains('hidden')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
+  el.innerHTML = '';
+  el.appendChild(iconFor(cursor.id));
+  if (cursor.n > 1) el.insertAdjacentHTML('beforeend', `<span class="cnt">${cursor.n}</span>`);
+}
+function renderVitals() {
+  const hbox = $('hearts'), abox = $('armorBar');
+  if (!hbox) return;
+  if (creative()) { hbox.innerHTML = ''; abox.innerHTML = ''; return; }
+  const hp = Math.max(0, Math.min(MAX_HEALTH, health));
+  hbox.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const s = document.createElement('span');
+    const v = hp - i * 2;
+    s.className = 'h ' + (v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty');
+    hbox.appendChild(s);
+  }
+  const pts = armorPoints(bag);
+  abox.innerHTML = '';
+  if (!pts) return;
+  for (let i = 0; i < 10; i++) {
+    const s = document.createElement('span');
+    const v = pts - i * 2;
+    s.className = 'a ' + (v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty');
+    abox.appendChild(s);
   }
 }
 function renderStatus() {
@@ -524,6 +677,7 @@ function renderStatus() {
   $('adminBtn').classList.toggle('hidden', !me.admin);
   document.querySelectorAll('.adminonly').forEach((e) => e.classList.toggle('hidden', !me.admin));
   document.querySelectorAll('.flybtn,.flyonly').forEach((e) => e.classList.toggle('hidden', !me.flight));
+  renderVitals();
 }
 function toast(text, bad) {
   const d = document.createElement('div'); d.className = 'toast' + (bad ? ' bad' : ''); d.textContent = text;
@@ -562,7 +716,7 @@ function renderAdmin() {
           <button class="mc-btn dimne ${p.dim==='nether'?'on':''}">Ад</button>
           <button class="mc-btn dimen ${p.dim==='end'?'on':''}">Энд</button>
         </div>
-        <div class="givebox"><select class="gitem"></select><button class="mc-btn gbtn">Выдать инструмент</button></div>
+        <div class="givebox"><select class="gitem"></select><button class="mc-btn gbtn">Выдать предмет</button></div>
       </div>`;
     row.querySelector('b').textContent = p.nick;
     const amt = () => Math.abs(parseInt(row.querySelector('.amt').value, 10) || 0);
@@ -598,11 +752,23 @@ function openUI(name) {
 }
 function closeUI(relock = true) {
   const was = uiOpen; uiOpen = null;
+  if (was === 'inv') send({ t: 'invClose' });
+  workOpen = false;
   $('chat').classList.remove('open'); $('chatInput').classList.add('hidden'); $('chatInput').value = ''; $('chatInput').blur();
   $('inventory').classList.add('hidden'); $('adminPanel').classList.add('hidden');
+  renderCursor();
   if (was && relock) lock();
 }
 $('invClose').onclick = () => closeUI(); $('adminClose').onclick = () => closeUI();
+if ($('creativeSearch')) {
+  $('creativeSearch').addEventListener('keydown', (e) => e.stopPropagation());
+  $('creativeSearch').addEventListener('input', () => { creativeQuery = $('creativeSearch').value; renderCreative(); });
+}
+addEventListener('pointermove', (e) => {
+  const el = $('invCursor'); if (!el || el.classList.contains('hidden')) return;
+  el.style.left = e.clientX + 'px'; el.style.top = e.clientY + 'px';
+});
+
 $('adminBtn').onclick = () => openUI('admin');
 $('resumeBtn').onclick = () => { $('pause').classList.add('hidden'); lock(); };
 document.addEventListener('pointerlockchange', () => {
@@ -655,7 +821,7 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== renderer.domElement) return;
   if (e.button === 0) mouseL = true;
   if (e.button === 2) mouseR = true;
-  if (e.button === 1 && target && PLACEABLE.includes(target.id)) { e.preventDefault(); hotbar[sel] = target.id; renderHotbar(); updateHand(); }
+  if (e.button === 1 && target && PLACEABLE.includes(target.id)) { e.preventDefault(); if (creative()) send({ t: 'setHotbar', index: sel, id: target.id }); }
 });
 addEventListener('mouseup', (e) => { if (e.button === 0) mouseL = false; if (e.button === 2) mouseR = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
@@ -690,15 +856,18 @@ if (isTouch) {
   renderer.domElement.addEventListener('touchend', endLook); renderer.domElement.addEventListener('touchcancel', endLook);
   document.querySelectorAll('#touch button').forEach((b) => {
     const k = b.dataset.k;
-    b.addEventListener('touchstart', (e) => {
+    const press = (e) => {
       e.preventDefault(); b.classList.add('active');
       if (k in touchState) touchState[k] = true;
       if (k === 'fly') toggleFly();
       if (k === 'chat') openUI('chat');
       if (k === 'inv') uiOpen === 'inv' ? closeUI() : openUI('inv');
       if (k === 'admin') uiOpen === 'admin' ? closeUI() : openUI('admin');
-    });
+    };
+    b.addEventListener('touchstart', press);
+    b.addEventListener('click', (e) => { if (b._fromTouch) return; press(e); });
     const up = (e) => { e.preventDefault(); b.classList.remove('active'); if (k in touchState) touchState[k] = false; };
+    b.addEventListener('touchstart', () => { b._fromTouch = true; }, true);
     b.addEventListener('touchend', up); b.addEventListener('touchcancel', up);
   });
 }
@@ -740,7 +909,10 @@ function handle(m, nick) {
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'dimension': applyDimension(m); break;
-    case 'inv': inventory = m.inventory; if (me) me.inventory = inventory; renderHotbar(); if (uiOpen === 'inv') renderInventory(); break;
+    case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
+    case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
+    case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
+    case 'armor': { const r = remotes.get(m.id); if (r) { r.armor = m.armor; applyAvatarArmor(r.av, m.armor); } break; }
     case 'pos': for (const [id, x, y, z, ry, rx, mv, fl] of m.list) { if (id === myId) continue; const r = remotes.get(id); if (r) { Object.assign(r.target, { x, y, z, ry, rx }); r.moving = !!mv; r.fly = !!fl; } } break;
     case 'pjoin': addRemote(m); break;
     case 'pleave': removeRemote(m.id); break;
@@ -750,7 +922,7 @@ function handle(m, nick) {
       break;
     }
     case 'state': {
-      const old = me; me = m.player; inventory = me.inventory || {};
+      const old = me; me = m.player; applyBag(m.player, m.player);
       if (old) {
         if (old.creative !== me.creative) toast(me.creative ? 'Вам включили креатив: бесконечные блоки и мгновенное ломание' : 'Креатив выключен — режим выживания');
         if (old.flight !== me.flight) toast(me.flight ? 'Вам разрешили полёт! Двойной пробел или F' : 'Полёт выключен');
@@ -759,14 +931,14 @@ function handle(m, nick) {
       }
       if (!me.flight) P.flying = false;
       if (!me.admin && uiOpen === 'admin') closeUI();
-      renderStatus(); renderHotbar();
+      renderStatus(); renderHotbar(); renderVitals(); updateHand();
       if (uiOpen === 'inv') renderInventory();
       break;
     }
     case 'adminList': adminPlayers = m.players; if (uiOpen === 'admin') renderAdmin(); break;
     case 'adminResult': if (!m.ok) toast(m.error, true); break;
     case 'chat': chatLine(m); break;
-    case 'teleport': P.pos.set(m.pos.x, m.pos.y, m.pos.z); P.vel.set(0, 0, 0); break;
+    case 'teleport': P.pos.set(m.pos.x, m.pos.y, m.pos.z); P.vel.set(0, 0, 0); if (m.health != null) { health = m.health; if (me) me.health = health; renderVitals(); } break;
   }
 }
 
@@ -813,7 +985,7 @@ function applyDimension(m) {
 }
 
 function startGame(m) {
-  myId = m.id; me = m.player; inventory = me.inventory || {}; spawn = m.spawn;
+  myId = m.id; me = m.player; applyBag(m.player, m.player); spawn = m.spawn;
   currentDim = m.dim || 'overworld';
   rebuildWorld(m.seed, m.edits, currentDim, m.pos);
   for (const r of m.players) addRemote(r);
@@ -821,10 +993,10 @@ function startGame(m) {
   $('hud').classList.remove('hidden');
   if (isTouch) { $('touch').classList.remove('hidden'); $('fsBtn').classList.remove('hidden'); setupOrientation(); }
   started = true;
-  renderStatus(); renderHotbar(); updateHand();
+  renderStatus(); renderHotbar(); renderVitals(); updateHand();
   if (!isTouch) $('pause').classList.remove('hidden');
-  chatLine({ sys: true, kind: 'info', text: 'Добро пожаловать! T — чат, E — инвентарь и крафт, /help — команды' + (me.admin ? ', P — админ-панель' : '') + '. Портал в Ад: рамка из обсидиана 4×5.' });
-  window.__game = { get me() { return me; }, get fps() { return fps; }, get dbg() { return { mouseL, target, breakProg, locked: document.pointerLockElement === renderer.domElement }; }, P, getBlock, remotes, get dim() { return currentDim; }, get ready() { return buildQueue.length === 0; } };
+  chatLine({ sys: true, kind: 'info', text: 'Добро пожаловать! T — чат, E — инвентарь и крафт, /help — команды' + (me.admin ? ', P — админ-панель' : '') + '. Портал в Ад: рамка из обсидиана 4×5. Верстак — для инструментов и брони.' });
+  window.__game = { get me() { return me; }, get bag() { return bag; }, get health() { return health; }, get fps() { return fps; }, get dbg() { return { mouseL, target, breakProg, locked: document.pointerLockElement === renderer.domElement }; }, P, getBlock, remotes, get dim() { return currentDim; }, get ready() { return buildQueue.length === 0; } };
 }
 let buildQueue = [];
 
