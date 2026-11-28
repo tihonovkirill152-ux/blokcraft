@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>БлокКрафт — мультиплеер</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
+</head>
+<body>
+<div id="game"></div>
+
+<!-- Экран входа -->
+<div id="join" class="overlay">
+  <div class="panel join-panel">
+    <h1 class="logo">БЛОККРАФТ</h1>
+    <div class="subtitle">мультиплеер в браузере</div>
+    <label>Ваш ник</label>
+    <input id="nick" maxlength="16" placeholder="Например, Кирилл" autocomplete="off">
+    <div id="serverPwBox" class="hidden">
+      <label>Пароль сервера</label>
+      <input id="serverPw" type="password" placeholder="Спросите у владельца сервера" autocomplete="off">
+    </div>
+    <details>
+      <summary>Я владелец сервера (пароль)</summary>
+      <input id="password" type="password" placeholder="Пароль администратора (необязательно)" autocomplete="off">
+    </details>
+    <button id="playBtn" class="mc-btn big">Играть</button>
+    <div id="joinError" class="error"></div>
+    <div class="help">
+      <b>Управление:</b> WASD — ходьба, мышь — обзор, Пробел — прыжок, двойной Пробел или F — полёт (если разрешён),
+      Shift — присесть / вниз в полёте, двойное W или Ctrl — бег, ЛКМ — сломать, ПКМ — поставить, 1–9 / колесо — выбор блока,
+      E — инвентарь, T или Enter — чат, P — админ-панель, F3 — отладка.
+    </div>
+  </div>
+</div>
+
+<!-- Пауза -->
+<div id="pause" class="overlay hidden">
+  <div class="panel">
+    <h2>Игра на паузе</h2>
+    <button id="resumeBtn" class="mc-btn big">Продолжить игру</button>
+    <div class="help">Нажмите, чтобы захватить мышь. Esc — отпустить мышь.</div>
+  </div>
+</div>
+
+<div id="disconnected" class="overlay hidden">
+  <div class="panel">
+    <h2>Соединение потеряно</h2>
+    <p>Сервер недоступен или вы отключены.</p>
+    <button class="mc-btn big" onclick="location.reload()">Переподключиться</button>
+  </div>
+</div>
+
+<div id="loading" class="overlay hidden"><div class="panel"><h2>Генерация мира…</h2><div class="bar"><div id="loadBar"></div></div></div></div>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="crosshair"></div>
+  <div id="topright">
+    <div id="coins" class="chip">🪙 <span id="coinVal">0</span></div>
+    <div id="modeChip" class="chip">Выживание</div>
+    <div id="flyChip" class="chip">Полёт: выкл</div>
+    <div id="adminChip" class="chip admin hidden">👑 Админ</div>
+    <button id="adminBtn" class="mc-btn hidden">Админ-панель (P)</button>
+  </div>
+  <div id="debug" class="hidden"></div>
+  <div id="chat"><div id="chatLog"></div><input id="chatInput" class="hidden" maxlength="200" placeholder="Сообщение или /help" autocomplete="off"></div>
+  <div id="toasts"></div>
+  <div id="hotbar"></div>
+  <div id="blockName"></div>
+</div>
+
+<!-- Инвентарь -->
+<div id="inventory" class="overlay hidden">
+  <div class="panel">
+    <h2>Инвентарь</h2>
+    <div class="help">Нажмите на блок, чтобы положить его в выбранный слот панели. E или Esc — закрыть.</div>
+    <div id="invGrid"></div>
+    <button class="mc-btn" id="invClose">Закрыть</button>
+  </div>
+</div>
+
+<!-- Админ-панель -->
+<div id="adminPanel" class="overlay hidden">
+  <div class="panel wide">
+    <h2>👑 Админ-панель</h2>
+    <div class="help">Игроки онлайн. Все действия проверяются сервером и объявляются в чате. P или Esc — закрыть.</div>
+    <div id="adminList"></div>
+    <button class="mc-btn" id="adminClose">Закрыть</button>
+  </div>
+</div>
+
+<!-- Сенсорное управление -->
+<div id="touch" class="hidden">
+  <div id="joy"><div id="joyKnob"></div></div>
+  <div id="touchBtns">
+    <button data-k="jump">⬆</button>
+    <button data-k="down" class="flyonly">⬇</button>
+    <button data-k="fly" class="flybtn">✈</button>
+    <button data-k="break">⛏</button>
+    <button data-k="place">■</button>
+  </div>
+  <div id="touchTop">
+    <button data-k="chat">💬</button>
+    <button data-k="inv">🎒</button>
+    <button data-k="admin" class="adminonly">👑</button>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

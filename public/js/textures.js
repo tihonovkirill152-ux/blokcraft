@@ -1,0 +1,102 @@
+// Процедурные пиксельные текстуры (рисуются на canvas, без сторонних ассетов)
+export const TILE = 16, COLS = 8, ROWS = 4;
+
+function rng(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
+function rgb(r, g, b, a = 255) { return [r, g, b, a]; }
+function jitter(c, r, amt) { const k = (r() - 0.5) * amt; return [clamp(c[0] + k), clamp(c[1] + k), clamp(c[2] + k), c[3]]; }
+const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+
+function paint(fn, seed) {
+  const r = rng(seed), px = [];
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) px.push(fn(x, y, r));
+  return px;
+}
+
+const T = [];
+// 0 трава сверху
+T[0] = paint((x, y, r) => jitter(rgb(95, 159, 53), r, 40), 1);
+// 2 земля
+T[2] = paint((x, y, r) => { const v = r(); return v < 0.12 ? jitter(rgb(110, 78, 52), r, 20) : v > 0.9 ? jitter(rgb(150, 110, 78), r, 20) : jitter(rgb(134, 96, 67), r, 25); }, 2);
+// 1 трава сбоку
+{ const edge = rng(77); const depth = Array.from({ length: 16 }, () => 3 + Math.floor(edge() * 3));
+  T[1] = paint((x, y, r) => (y < depth[x] ? jitter(rgb(95, 159, 53), r, 40) : T[2][y * 16 + x]), 3); }
+// 3 камень
+T[3] = paint((x, y, r) => { const v = r(); return v < 0.15 ? jitter(rgb(100, 100, 100), r, 15) : v > 0.92 ? rgb(150, 150, 150) : jitter(rgb(127, 127, 127), r, 22); }, 4);
+// 4 песок
+T[4] = paint((x, y, r) => jitter(r() < 0.1 ? rgb(200, 186, 125) : rgb(219, 207, 142), r, 22), 5);
+// 5 вода
+T[5] = paint((x, y, r) => { const w = Math.sin((x + y * 0.5) * 0.8) * 10; return [clamp(48 + w), clamp(100 + w), clamp(220 + w), 175]; }, 6);
+// 6 бревно сбоку
+T[6] = paint((x, y, r) => { const s = x % 4 === 0 || (x + 2) % 7 === 0; return jitter(s ? rgb(80, 60, 34) : rgb(107, 81, 49), r, 18); }, 7);
+// 7 бревно сверху
+T[7] = paint((x, y, r) => { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)); if (d > 6.5) return jitter(rgb(107, 81, 49), r, 15); return jitter(Math.floor(d) % 2 ? rgb(184, 148, 95) : rgb(160, 126, 78), r, 14); }, 8);
+// 8 листва (с прозрачными дырками)
+T[8] = paint((x, y, r) => { const v = r(); if (v < 0.18) return rgb(0, 0, 0, 0); return jitter(v > 0.8 ? rgb(70, 140, 50) : rgb(52, 112, 38), r, 30); }, 9);
+// 9 доски
+T[9] = paint((x, y, r) => { if (y % 4 === 3) return rgb(110, 85, 50); const seam = (Math.floor(y / 4) % 2 ? 4 : 12); if (x === seam) return rgb(120, 92, 55); return jitter(rgb(162, 130, 78), r, 18); }, 10);
+// 10 булыжник
+{ const cells = []; const cr = rng(11); for (let i = 0; i < 9; i++) cells.push([cr() * 16, cr() * 16, 90 + cr() * 60]);
+  T[10] = paint((x, y, r) => { let b = 1e9, b2 = 1e9, c = 0; for (const p of cells) for (const ox of [-16, 0, 16]) for (const oy of [-16, 0, 16]) { const d = Math.hypot(x - p[0] - ox, y - p[1] - oy); if (d < b) { b2 = b; b = d; c = p[2]; } else if (d < b2) b2 = d; } if (b2 - b < 1.2) return rgb(60, 60, 60); return jitter(rgb(c, c, c), r, 20); }, 12); }
+// 11 стекло
+T[11] = paint((x, y) => { if (x === 0 || y === 0 || x === 15 || y === 15) return rgb(220, 240, 245, 255); if ((x - y === 3 || x - y === 4) && x > 4 && x < 12) return rgb(255, 255, 255, 200); return rgb(200, 230, 240, 0); }, 13);
+// 12 кирпич
+T[12] = paint((x, y, r) => { const row = Math.floor(y / 4); const off = row % 2 ? 4 : 0; if (y % 4 === 3 || (x + off) % 8 === 7) return jitter(rgb(170, 160, 150), r, 15); return jitter(rgb(150, 70, 55), r, 25); }, 14);
+// 13 бедрок
+T[13] = paint((x, y, r) => { const v = r(); return v < 0.3 ? rgb(30, 30, 30) : v < 0.6 ? rgb(85, 85, 85) : jitter(rgb(60, 60, 60), r, 30); }, 15);
+// 14 гравий
+T[14] = paint((x, y, r) => { const v = r(); return v < 0.2 ? rgb(110, 100, 95) : v < 0.4 ? rgb(160, 150, 145) : jitter(rgb(130, 125, 122), r, 30); }, 16);
+// 15 шерсть
+T[15] = paint((x, y, r) => jitter(rgb(230, 230, 230), r, (x + y) % 3 === 0 ? 30 : 12), 17);
+// 16 золото
+T[16] = paint((x, y, r) => { if (x === 0 || y === 0) return rgb(255, 250, 160); if (x === 15 || y === 15) return rgb(200, 150, 20); return jitter((x + y) % 7 === 0 ? rgb(255, 245, 120) : rgb(245, 210, 50), r, 18); }, 18);
+
+export function makeAtlas() {
+  const c = document.createElement('canvas');
+  c.width = TILE * COLS; c.height = TILE * ROWS;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(c.width, c.height);
+  T.forEach((px, i) => {
+    if (!px) return;
+    const ox = (i % COLS) * TILE, oy = Math.floor(i / COLS) * TILE;
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+      const p = px[y * TILE + x], o = ((oy + y) * c.width + ox + x) * 4;
+      img.data[o] = p[0]; img.data[o + 1] = p[1]; img.data[o + 2] = p[2]; img.data[o + 3] = p[3];
+    }
+  });
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+// Изометрическая иконка блока для хотбара/инвентаря
+export function blockIcon(atlas, def) {
+  const c = document.createElement('canvas'); c.width = 48; c.height = 48;
+  const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+  const draw = (tile, m, shade) => {
+    ctx.setTransform(...m);
+    ctx.drawImage(atlas, (tile % COLS) * TILE, Math.floor(tile / COLS) * TILE, TILE, TILE, 0, 0, TILE, TILE);
+    if (shade) { ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = `rgba(0,0,0,${shade})`; ctx.fillRect(0, 0, TILE, TILE); ctx.globalCompositeOperation = 'source-over'; }
+  };
+  const [top, , side] = def.tex;
+  draw(side, [22 / 16, 11 / 16, 0, 1.5, 2, 13], 0.25);
+  draw(side, [22 / 16, -11 / 16, 0, 1.5, 24, 24], 0.45);
+  draw(top, [22 / 16, 11 / 16, -22 / 16, 11 / 16, 24, 2], 0);
+  return c;
+}
+
+// Текстуры трещин (10 стадий)
+export function crackTextures() {
+  const out = [];
+  const r = rng(99);
+  const pts = Array.from({ length: 60 }, () => [Math.floor(r() * 16), Math.floor(r() * 16)]);
+  for (let s = 0; s < 10; s++) {
+    const c = document.createElement('canvas'); c.width = c.height = 16;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    const n = Math.floor((s + 1) * 6);
+    // «трещины» из случайных ломаных от центра
+    let x = 8, y = 8;
+    for (let i = 0; i < n; i++) { const p = pts[i]; ctx.fillRect(p[0], p[1], 1, 1); x += Math.sign(p[0] - x); y += Math.sign(p[1] - y); ctx.fillRect(x, y, 1, 1); }
+    out.push(c);
+  }
+  return out;
+}

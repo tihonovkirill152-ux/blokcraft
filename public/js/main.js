@@ -1,0 +1,785 @@
+import * as THREE from 'three';
+import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE } from './worldgen.js';
+import { makeAtlas, blockIcon, crackTextures, COLS, ROWS } from './textures.js';
+
+const $ = (id) => document.getElementById(id);
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+
+// ======================= Состояние =======================
+let ws = null, myId = 0, me = null; // me = публичное состояние игрока с сервера
+let gen = null, started = false;
+const chunks = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
+const meshes = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
+const dirty = new Set();
+const remotes = new Map();
+const hotbar = [B.GRASS, B.DIRT, B.STONE, B.COBBLE, B.PLANKS, B.LOG, B.GLASS, B.BRICK, B.SAND];
+let sel = 0;
+let inventory = {};
+const keys = {};
+let uiOpen = null; // 'chat' | 'inv' | 'admin' | null
+let adminPlayers = [];
+
+// ======================= Three.js =======================
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+$('game').appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const SKY = new THREE.Color(0x87b5ff);
+scene.background = SKY;
+scene.fog = new THREE.Fog(SKY, 60, 140);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+const atlasCanvas = makeAtlas();
+const atlas = new THREE.CanvasTexture(atlasCanvas);
+atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.NearestFilter; atlas.generateMipmaps = false;
+atlas.colorSpace = THREE.SRGBColorSpace;
+const matSolid = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5 });
+const matWater = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+
+// облака
+{
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  for (let i = 0; i < 64 * 64; i++) { if (Math.random() < 0.0) continue; }
+  const r = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(7);
+  for (let i = 0; i < 40; i++) { ctx.fillStyle = '#fff'; ctx.fillRect(Math.floor(r() * 64), Math.floor(r() * 64), 2 + Math.floor(r() * 7), 2 + Math.floor(r() * 4)); }
+  const tex = new THREE.CanvasTexture(c); tex.magFilter = THREE.NearestFilter; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(4, 4);
+  const clouds = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.8, depthWrite: false, fog: false }));
+  clouds.rotation.x = Math.PI / 2; clouds.position.set(WORLD_SIZE / 2, 95, WORLD_SIZE / 2);
+  clouds.material.side = THREE.DoubleSide;
+  scene.add(clouds);
+  scene.userData.clouds = tex;
+}
+
+// ======================= Мир =======================
+const ci = (cx, cz) => cx + cz * WORLD_CHUNKS;
+function getBlock(x, y, z) {
+  if (y < 0) return B.BEDROCK;
+  if (y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return B.AIR;
+  const c = chunks[ci(x >> 4, z >> 4)];
+  if (!c) return B.AIR;
+  return c[(x & 15) + (z & 15) * 16 + y * 256];
+}
+function setBlockLocal(x, y, z, id) {
+  if (y < 0 || y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return;
+  const cx = x >> 4, cz = z >> 4;
+  const c = chunks[ci(cx, cz)];
+  const i = (x & 15) + (z & 15) * 16 + y * 256;
+  if (c[i] === id) return;
+  c[i] = id;
+  dirty.add(ci(cx, cz));
+  const lx = x & 15, lz = z & 15;
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]]) {
+    const nx = cx + dx, nz = cz + dz;
+    if (nx < 0 || nz < 0 || nx >= WORLD_CHUNKS || nz >= WORLD_CHUNKS) continue;
+    if ((dx === -1 && lx !== 0) || (dx === 1 && lx !== 15) || (dz === -1 && lz !== 0) || (dz === 1 && lz !== 15)) continue;
+    dirty.add(ci(nx, nz));
+  }
+}
+const isOpaque = (id) => { const d = BLOCKS[id]; return d.solid && !d.transparent; };
+const occludes = (id) => BLOCKS[id].solid && id !== B.GLASS;
+
+const FACES = [
+  { dir: [-1, 0, 0], shade: 0.8, tex: 2, c: [[0, 1, 0, 0, 1], [0, 0, 0, 0, 0], [0, 1, 1, 1, 1], [0, 0, 1, 1, 0]] },
+  { dir: [1, 0, 0], shade: 0.8, tex: 2, c: [[1, 1, 1, 0, 1], [1, 0, 1, 0, 0], [1, 1, 0, 1, 1], [1, 0, 0, 1, 0]] },
+  { dir: [0, -1, 0], shade: 0.5, tex: 1, c: [[1, 0, 1, 1, 0], [0, 0, 1, 0, 0], [1, 0, 0, 1, 1], [0, 0, 0, 0, 1]] },
+  { dir: [0, 1, 0], shade: 1.0, tex: 0, c: [[0, 1, 1, 1, 1], [1, 1, 1, 0, 1], [0, 1, 0, 1, 0], [1, 1, 0, 0, 0]] },
+  { dir: [0, 0, -1], shade: 0.65, tex: 2, c: [[1, 0, 0, 0, 0], [0, 0, 0, 1, 0], [1, 1, 0, 0, 1], [0, 1, 0, 1, 1]] },
+  { dir: [0, 0, 1], shade: 0.65, tex: 2, c: [[0, 0, 1, 0, 0], [1, 0, 1, 1, 0], [0, 1, 1, 0, 1], [1, 1, 1, 1, 1]] },
+];
+const AO = [0.45, 0.62, 0.8, 1];
+const EPS = 0.002;
+function tileUV(tile, u, v) {
+  const col = tile % COLS, row = Math.floor(tile / COLS);
+  return [(col + (u ? 1 - EPS : EPS)) / COLS, 1 - (row + (v ? EPS : 1 - EPS)) / ROWS];
+}
+
+function buildChunk(cx, cz) {
+  const S = { pos: [], uv: [], col: [], idx: [] }, W = { pos: [], uv: [], col: [], idx: [] };
+  const c = chunks[ci(cx, cz)];
+  const ox = cx * CHUNK, oz = cz * CHUNK;
+  for (let y = 0; y < HEIGHT; y++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+    const id = c[lx + lz * 16 + y * 256];
+    if (id === B.AIR) continue;
+    const def = BLOCKS[id];
+    const x = ox + lx, z = oz + lz;
+    const water = id === B.WATER;
+    const waterTop = water && getBlock(x, y + 1, z) !== B.WATER;
+    for (const f of FACES) {
+      const [dx, dy, dz] = f.dir;
+      const n = getBlock(x + dx, y + dy, z + dz);
+      if (water) { if (n !== B.AIR && !(BLOCKS[n].transparent && n !== B.WATER)) { if (!(dy === 1 && waterTop && n === B.AIR)) continue; } }
+      else if (isOpaque(n)) continue;
+      else if (n === id && !def.cutout) continue;
+      else if (n === id && id === B.GLASS) continue;
+      const T = water ? W : S;
+      const tile = def.tex[f.tex];
+      const base = T.pos.length / 3;
+      const aos = [];
+      for (const [px, py, pz, u, v] of f.c) {
+        let yy = py;
+        if (waterTop && py === 1) yy = 0.875;
+        T.pos.push(x + px, y + yy, z + pz);
+        T.uv.push(...tileUV(tile, u, v));
+        let ao = 3;
+        if (!water) {
+          // соседние блоки для AO
+          const p = [px * 2 - 1, py * 2 - 1, pz * 2 - 1];
+          const ax = [0, 1, 2].filter((a) => f.dir[a] === 0);
+          const s1 = [dx, dy, dz], s2 = [dx, dy, dz];
+          s1[ax[0]] = p[ax[0]]; s2[ax[1]] = p[ax[1]];
+          const a = occludes(getBlock(x + s1[0], y + s1[1], z + s1[2])) ? 1 : 0;
+          const b = occludes(getBlock(x + s2[0], y + s2[1], z + s2[2])) ? 1 : 0;
+          const cc = occludes(getBlock(x + dx + (ax.includes(0) ? p[0] : 0), y + dy + (ax.includes(1) ? p[1] : 0), z + dz + (ax.includes(2) ? p[2] : 0))) ? 1 : 0;
+          ao = a && b ? 0 : 3 - (a + b + cc);
+        }
+        aos.push(ao);
+        const l = f.shade * AO[ao];
+        T.col.push(l, l, l);
+      }
+      if (aos[0] + aos[3] > aos[1] + aos[2]) T.idx.push(base, base + 1, base + 3, base, base + 3, base + 2);
+      else T.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+    }
+  }
+  const mk = (T, mat) => {
+    if (!T.idx.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(T.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(T.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(T.col, 3));
+    g.setIndex(T.idx);
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat);
+    m.matrixAutoUpdate = false;
+    return m;
+  };
+  const k = ci(cx, cz);
+  if (meshes[k]) for (const m of meshes[k]) if (m) { scene.remove(m); m.geometry.dispose(); }
+  const ms = [mk(S, matSolid), mk(W, matWater)];
+  if (ms[1]) ms[1].renderOrder = 1;
+  for (const m of ms) if (m) scene.add(m);
+  meshes[k] = ms;
+}
+
+// Геометрия одного блока (для руки)
+function blockGeometry(id) {
+  const def = BLOCKS[id];
+  const pos = [], uv = [], col = [], idx = [];
+  for (const f of FACES) {
+    const base = pos.length / 3;
+    for (const [px, py, pz, u, v] of f.c) { pos.push(px - 0.5, py - 0.5, pz - 0.5); uv.push(...tileUV(def.tex[f.tex], u, v)); col.push(f.shade, f.shade, f.shade); }
+    idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+// ======================= Игрок и физика =======================
+const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false, flying: false, sprint: false, sneak: false, inWater: false };
+const PW = 0.3, PH = 1.8;
+const canFly = () => !!(me && me.flight);
+const creative = () => !!(me && me.creative);
+
+function solidAt(x, y, z) {
+  if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return y >= 0 && y < HEIGHT + 20; // невидимые стены мира
+  return BLOCKS[getBlock(x, y, z)].solid;
+}
+function collides(px, py, pz) {
+  const x0 = Math.floor(px - PW), x1 = Math.floor(px + PW), y0 = Math.floor(py), y1 = Math.floor(py + PH - 0.001), z0 = Math.floor(pz - PW), z1 = Math.floor(pz + PW);
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) if (solidAt(x, y, z)) return true;
+  return false;
+}
+function groundBelow(px, py, pz) { return collides(px, py - 0.05, pz); }
+
+function moveAxis(axis, d) {
+  const p = P.pos;
+  p[axis] += d;
+  if (!collides(p.x, p.y, p.z)) return false;
+  if (axis === 'y') {
+    if (d < 0) p.y = Math.floor(p.y) + 1; else p.y = Math.floor(p.y + PH) - PH - 0.001;
+  } else {
+    if (d > 0) p[axis] = Math.floor(p[axis] + PW) - PW - 0.001; else p[axis] = Math.floor(p[axis] - PW) + 1 + PW + 0.001;
+  }
+  if (collides(p.x, p.y, p.z)) p[axis] -= d; // на всякий случай
+  return true;
+}
+
+let lastSpace = 0, lastW = 0;
+function physics(dt) {
+  const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.y;
+  const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  if (!P.flying && !canFly()) P.flying = false;
+  if (P.flying && !canFly()) P.flying = false;
+  P.sneak = !!(keys.ShiftLeft || keys.ShiftRight || touchState.down);
+  if (fwd <= 0) P.sprint = false;
+  if (keys.ControlLeft && fwd > 0) P.sprint = true;
+  const feet = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.4), Math.floor(P.pos.z));
+  P.inWater = feet === B.WATER || getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 1.2), Math.floor(P.pos.z)) === B.WATER;
+  let speed = P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317;
+  if (P.inWater && !P.flying) speed *= 0.55;
+  const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
+  let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
+  const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
+  const tx = mx * speed, tz = mz * speed;
+  const accel = P.flying ? 8 : P.onGround ? 18 : P.inWater ? 6 : 4;
+  P.vel.x += (tx - P.vel.x) * Math.min(1, accel * dt);
+  P.vel.z += (tz - P.vel.z) * Math.min(1, accel * dt);
+  const jump = keys.Space || touchState.jump;
+  if (P.flying) {
+    const ty = (jump ? 8 : 0) - (P.sneak ? 8 : 0);
+    P.vel.y += (ty - P.vel.y) * Math.min(1, 10 * dt);
+  } else if (P.inWater) {
+    P.vel.y -= 10 * dt; P.vel.y *= 1 - Math.min(1, 3 * dt);
+    if (jump) P.vel.y = Math.max(P.vel.y, 3.2);
+  } else {
+    P.vel.y -= 32 * dt;
+    if (P.vel.y < -60) P.vel.y = -60;
+    if (jump && P.onGround) { P.vel.y = 8.9; P.onGround = false; }
+  }
+  const steps = Math.ceil(Math.max(Math.abs(P.vel.x), Math.abs(P.vel.y), Math.abs(P.vel.z)) * dt / 0.3) || 1;
+  const sdt = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    const wasGround = P.onGround;
+    for (const ax of ['x', 'z']) {
+      const before = P.pos[ax];
+      if (moveAxis(ax, P.vel[ax] * sdt)) P.vel[ax] = 0;
+      // присед не даёт упасть с края
+      if (P.sneak && wasGround && !P.flying && !groundBelow(P.pos.x, P.pos.y, P.pos.z)) { P.pos[ax] = before; P.vel[ax] = 0; }
+    }
+    const vy = P.vel.y * sdt;
+    P.onGround = false;
+    if (moveAxis('y', vy)) {
+      if (vy < 0) { P.onGround = true; if (P.flying) P.flying = false; }
+      P.vel.y = 0;
+    }
+  }
+  if (!P.onGround && P.vel.y === 0 && groundBelow(P.pos.x, P.pos.y, P.pos.z) && !P.flying) P.onGround = true;
+  if (P.pos.y < -30) respawn();
+}
+function respawn() { if (spawn) { P.pos.set(spawn.x, spawn.y + 0.5, spawn.z); P.vel.set(0, 0, 0); } }
+let spawn = null;
+
+// ======================= Raycast =======================
+function raycast(maxDist) {
+  const o = camera.position, d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z);
+  const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
+  const tdx = Math.abs(1 / d.x), tdy = Math.abs(1 / d.y), tdz = Math.abs(1 / d.z);
+  let tmx = sx > 0 ? (x + 1 - o.x) * tdx : (o.x - x) * tdx;
+  let tmy = sy > 0 ? (y + 1 - o.y) * tdy : (o.y - y) * tdy;
+  let tmz = sz > 0 ? (z + 1 - o.z) * tdz : (o.z - z) * tdz;
+  let n = [0, 0, 0], t = 0;
+  while (t <= maxDist) {
+    const id = getBlock(x, y, z);
+    if (id !== B.AIR && id !== B.WATER && y >= 0) return { x, y, z, n, id };
+    if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; n = [-sx, 0, 0]; }
+    else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; n = [0, -sy, 0]; }
+    else { z += sz; t = tmz; tmz += tdz; n = [0, 0, -sz]; }
+  }
+  return null;
+}
+
+const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004)), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6 }));
+outline.visible = false; scene.add(outline);
+const crackTex = crackTextures().map((c) => { const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; return t; });
+const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.006, 1.006, 1.006), new THREE.MeshBasicMaterial({ map: crackTex[0], transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
+crackMesh.visible = false; scene.add(crackMesh);
+
+// рука с блоком
+const hand = new THREE.Mesh(blockGeometry(B.GRASS), new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5, depthTest: false }));
+hand.renderOrder = 10; hand.scale.setScalar(0.4); hand.position.set(0.55, -0.5, -0.9); hand.rotation.set(0, Math.PI / 4, 0);
+camera.add(hand);
+let swing = 0;
+function updateHand() { hand.geometry.dispose(); hand.geometry = blockGeometry(hotbar[sel]); }
+
+// ======================= Ломание/установка =======================
+let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, placeCooldown = 0;
+function breakTime(id) { return creative() ? 0 : Math.max(0.05, BLOCKS[id].hardness * 1.5); }
+
+function doBreak(t) {
+  if (BLOCKS[t.id].unbreakable && !creative()) return;
+  setBlockLocal(t.x, t.y, t.z, B.AIR);
+  send({ t: 'break', x: t.x, y: t.y, z: t.z });
+  swing = 1;
+}
+function doPlace(t) {
+  const id = hotbar[sel];
+  const x = t.x + t.n[0], y = t.y + t.n[1], z = t.z + t.n[2];
+  if (y < 0 || y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return;
+  const cur = getBlock(x, y, z);
+  if (cur !== B.AIR && cur !== B.WATER) return;
+  if (!creative() && !(inventory[id] > 0)) { toast('Нет блоков «' + BLOCKS[id].name + '» — добудьте их!', true); return; }
+  // не ставим блок в себя
+  const p = P.pos;
+  if (x + 1 > p.x - PW && x < p.x + PW && z + 1 > p.z - PW && z < p.z + PW && y + 1 > p.y && y < p.y + PH) return;
+  for (const r of remotes.values()) { const q = r.target; if (x + 1 > q.x - PW && x < q.x + PW && z + 1 > q.z - PW && z < q.z + PW && y + 1 > q.y && y < q.y + PH) return; }
+  setBlockLocal(x, y, z, id);
+  if (!creative()) { inventory[id]--; if (inventory[id] <= 0) delete inventory[id]; me.inventory = inventory; renderHotbar(); }
+  send({ t: 'place', x, y, z, id });
+  swing = 1;
+}
+
+function interact(dt) {
+  target = raycast(creative() ? 6 : 5);
+  if (target) { outline.visible = true; outline.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5); }
+  else outline.visible = false;
+  actCooldown -= dt; placeCooldown -= dt;
+  const L = mouseL || touchState.break, R = mouseR || touchState.place;
+  if (L && target) {
+    const key = target.x + ',' + target.y + ',' + target.z;
+    if (key !== breakTarget) { breakTarget = key; breakProg = 0; }
+    if (creative()) {
+      if (actCooldown <= 0) { doBreak(target); actCooldown = 0.25; }
+      crackMesh.visible = false;
+    } else {
+      const bt = breakTime(target.id);
+      if (!isFinite(bt)) { crackMesh.visible = false; }
+      else {
+        breakProg += dt / bt; swing = Math.max(swing, 0.6);
+        crackMesh.visible = true; crackMesh.position.copy(outline.position);
+        crackMesh.material.map = crackTex[Math.min(9, Math.floor(breakProg * 10))];
+        if (breakProg >= 1) { doBreak(target); breakProg = 0; breakTarget = ''; crackMesh.visible = false; }
+      }
+    }
+  } else { breakProg = 0; breakTarget = ''; crackMesh.visible = false; if (!L) actCooldown = 0; }
+  if (R && target && placeCooldown <= 0) { doPlace(target); placeCooldown = 0.25; }
+  if (!R) placeCooldown = 0;
+}
+
+// ======================= Аватары других игроков =======================
+function hashColor(s) { let h = 0; for (const ch of s) h = (h * 31 + ch.codePointAt(0)) | 0; return new THREE.Color().setHSL(((h >>> 0) % 360) / 360, 0.6, 0.5); }
+function nameSprite(text, admin) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.font = 'bold 30px sans-serif';
+  const label = (admin ? '★ ' : '') + text;
+  const w = Math.min(250, ctx.measureText(label).width + 20);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(128 - w / 2, 8, w, 46);
+  ctx.fillStyle = admin ? '#ffd84a' : '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, 128, 32);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false }));
+  s.scale.set(1.6, 0.4, 1); s.position.y = 2.15;
+  return s;
+}
+function faceTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 8;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#c8956b'; ctx.fillRect(0, 0, 8, 8);
+  ctx.fillStyle = '#4a2f1b'; ctx.fillRect(0, 0, 8, 2);
+  ctx.fillStyle = '#fff'; ctx.fillRect(1, 3, 2, 1); ctx.fillRect(5, 3, 2, 1);
+  ctx.fillStyle = '#3344aa'; ctx.fillRect(2, 3, 1, 1); ctx.fillRect(5, 3, 1, 1);
+  ctx.fillStyle = '#8a5a3c'; ctx.fillRect(3, 5, 2, 1);
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const FACE_TEX = faceTexture();
+function makeAvatar(info) {
+  const g = new THREE.Group();
+  const skin = new THREE.MeshLambertMaterial({ color: 0xc8956b });
+  const shirt = new THREE.MeshLambertMaterial({ color: hashColor(info.nick) });
+  const pants = new THREE.MeshLambertMaterial({ color: 0x2b3a8c });
+  const hair = new THREE.MeshLambertMaterial({ color: 0x4a2f1b });
+  const box = (w, h, d, mat, x, y, z, pivotTop) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    if (pivotTop) geo.translate(0, -h / 2, 0);
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m;
+  };
+  const legL = box(0.25, 0.75, 0.25, pants, -0.125, 0.75, 0, true);
+  const legR = box(0.25, 0.75, 0.25, pants, 0.125, 0.75, 0, true);
+  box(0.5, 0.75, 0.25, shirt, 0, 1.125, 0);
+  const armL = box(0.25, 0.75, 0.25, skin, -0.375, 1.5, 0, true);
+  const armR = box(0.25, 0.75, 0.25, skin, 0.375, 1.5, 0, true);
+  const headMats = [hair, hair, hair, skin, new THREE.MeshLambertMaterial({ map: FACE_TEX }), hair];
+  // порядок граней BoxGeometry: +x, -x, +y, -y, +z, -z; лицо смотрит в -z (вперёд)
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), [hair, hair, hair, skin, hair, new THREE.MeshLambertMaterial({ map: FACE_TEX })]);
+  head.position.y = 1.75; g.add(head);
+  void headMats;
+  const label = nameSprite(info.nick, info.admin);
+  g.add(label);
+  scene.add(g);
+  return { group: g, legL, legR, armL, armR, head, label, phase: 0 };
+}
+if (!scene.userData.lights) {
+  scene.add(new THREE.AmbientLight(0xffffff, 1.6));
+  const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(0.5, 1, 0.3); scene.add(dl);
+  scene.userData.lights = true;
+}
+function addRemote(info) {
+  if (remotes.has(info.id)) removeRemote(info.id);
+  const av = makeAvatar(info);
+  const r = { ...info, av, target: { x: info.pos.x, y: info.pos.y, z: info.pos.z, ry: info.pos.ry || 0, rx: info.pos.rx || 0 }, moving: false };
+  av.group.position.set(r.target.x, r.target.y, r.target.z);
+  remotes.set(info.id, r);
+}
+function removeRemote(id) {
+  const r = remotes.get(id); if (!r) return;
+  scene.remove(r.av.group);
+  r.av.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  remotes.delete(id);
+}
+function updateRemotes(dt) {
+  for (const r of remotes.values()) {
+    const g = r.av.group, t = r.target;
+    const k = Math.min(1, dt * 12);
+    g.position.x += (t.x - g.position.x) * k; g.position.y += (t.y - g.position.y) * k; g.position.z += (t.z - g.position.z) * k;
+    let dr = t.ry - g.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr));
+    g.rotation.y += dr * k;
+    r.av.head.rotation.x = -t.rx * 0.8;
+    if (r.moving && !r.fly) r.av.phase += dt * 9; else r.av.phase *= 0.85;
+    const s = Math.sin(r.av.phase) * 0.7;
+    r.av.legL.rotation.x = s; r.av.legR.rotation.x = -s; r.av.armL.rotation.x = -s; r.av.armR.rotation.x = s;
+  }
+}
+
+// ======================= HUD =======================
+const icons = {};
+for (const id of PLACEABLE) icons[id] = blockIcon(atlasCanvas, BLOCKS[id]);
+function iconFor(id) { const c = document.createElement('canvas'); c.width = c.height = 48; c.getContext('2d').drawImage(icons[id], 0, 0); return c; }
+function renderHotbar() {
+  const hb = $('hotbar'); hb.innerHTML = '';
+  hotbar.forEach((id, i) => {
+    const d = document.createElement('div');
+    const cnt = inventory[id] || 0;
+    d.className = 'slot' + (i === sel ? ' sel' : '') + (!creative() && !cnt ? ' empty' : '');
+    d.appendChild(iconFor(id));
+    d.insertAdjacentHTML('beforeend', `<span class="num">${i + 1}</span>` + (!creative() ? `<span class="cnt">${cnt}</span>` : ''));
+    d.onclick = () => select(i);
+    hb.appendChild(d);
+  });
+}
+let nameTimer = 0;
+function select(i) {
+  sel = (i + 9) % 9; renderHotbar(); updateHand();
+  const bn = $('blockName'); bn.textContent = BLOCKS[hotbar[sel]].name; bn.style.opacity = 1;
+  clearTimeout(nameTimer); nameTimer = setTimeout(() => (bn.style.opacity = 0), 1500);
+}
+function renderInventory() {
+  const g = $('invGrid'); g.innerHTML = '';
+  for (const id of PLACEABLE) {
+    const d = document.createElement('div');
+    const cnt = inventory[id] || 0;
+    d.className = 'slot' + (!creative() && !cnt ? ' empty' : '');
+    d.title = BLOCKS[id].name;
+    d.appendChild(iconFor(id));
+    d.insertAdjacentHTML('beforeend', `<span class="cnt">${creative() ? '∞' : cnt}</span>`);
+    d.onclick = () => { hotbar[sel] = id; renderHotbar(); updateHand(); toast(`Слот ${sel + 1}: ${BLOCKS[id].name}`); };
+    g.appendChild(d);
+  }
+}
+function renderStatus() {
+  if (!me) return;
+  $('coinVal').textContent = me.coins.toLocaleString('ru-RU');
+  $('modeChip').textContent = me.creative ? 'Режим: Креатив' : 'Режим: Выживание';
+  $('flyChip').textContent = 'Полёт: ' + (me.flight ? (P.flying ? 'летите' : 'разрешён') : 'выкл');
+  $('adminChip').classList.toggle('hidden', !me.admin);
+  $('adminChip').textContent = me.owner ? '👑 Владелец' : '👑 Админ';
+  $('adminBtn').classList.toggle('hidden', !me.admin);
+  document.querySelectorAll('.adminonly').forEach((e) => e.classList.toggle('hidden', !me.admin));
+  document.querySelectorAll('.flybtn,.flyonly').forEach((e) => e.classList.toggle('hidden', !me.flight));
+}
+function toast(text, bad) {
+  const d = document.createElement('div'); d.className = 'toast' + (bad ? ' bad' : ''); d.textContent = text;
+  $('toasts').appendChild(d);
+  setTimeout(() => d.remove(), 3500);
+  while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
+}
+function chatLine(m) {
+  const d = document.createElement('div');
+  d.className = 'msg' + (m.sys ? ' sys ' + (m.kind || '') : '');
+  if (m.sys) d.textContent = m.text;
+  else { const n = document.createElement('span'); n.className = 'nick' + (m.admin ? ' adm' : ''); n.textContent = `<${m.admin ? '★' : ''}${m.from}> `; d.appendChild(n); d.appendChild(document.createTextNode(m.text)); }
+  const log = $('chatLog'); log.appendChild(d);
+  while (log.children.length > 80) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+  setTimeout(() => d.classList.add('faded'), 10000);
+}
+
+// ======================= Админ-панель =======================
+const adminAmounts = {};
+function renderAdmin() {
+  const list = $('adminList'); list.innerHTML = '';
+  if (!adminPlayers.length) { list.textContent = 'Нет данных.'; return; }
+  for (const p of adminPlayers) {
+    const row = document.createElement('div'); row.className = 'arow';
+    const badges = [p.owner ? 'Владелец' : '', p.admin ? 'Админ' : '', p.key === me.nick.toLowerCase() ? 'Это вы' : ''].filter(Boolean).join(' · ');
+    row.innerHTML = `<div class="who"><b></b><div class="badges">${badges}</div></div>
+      <div>🪙 <span class="cval">${p.coins.toLocaleString('ru-RU')}</span></div>
+      <div class="coinsbox"><input type="number" min="1" value="${adminAmounts[p.key] || 100}" class="amt"><button class="mc-btn give">+ Выдать</button><button class="mc-btn take">− Забрать</button></div>
+      <div class="toggles">
+        <button class="mc-btn ${p.creative ? 'on' : 'off'} tcr">Креатив: ${p.creative ? 'ВКЛ' : 'ВЫКЛ'}</button>
+        <button class="mc-btn ${p.flight ? 'on' : 'off'} tfl">Полёт: ${p.flight ? 'ВКЛ' : 'ВЫКЛ'}</button>
+        <button class="mc-btn ${p.admin ? 'on' : 'off'} tad" ${p.owner && p.admin ? 'disabled title="Владельца нельзя лишить прав"' : ''}>Админ: ${p.admin ? 'ВКЛ' : 'ВЫКЛ'}</button>
+      </div>`;
+    row.querySelector('b').textContent = p.nick;
+    const amt = () => Math.abs(parseInt(row.querySelector('.amt').value, 10) || 0);
+    const act = (action, value) => send({ t: 'admin', action, target: p.nick, value });
+    row.querySelector('.give').onclick = () => { if (amt()) act('coins', amt()); else toast('Введите сумму', true); };
+    row.querySelector('.take').onclick = () => { if (amt()) act('coins', -amt()); else toast('Введите сумму', true); };
+    row.querySelector('.tcr').onclick = () => act('creative', !p.creative);
+    row.querySelector('.tfl').onclick = () => act('flight', !p.flight);
+    row.querySelector('.tad').onclick = () => act('admin', !p.admin);
+    row.querySelector('.amt').addEventListener('keydown', (e) => e.stopPropagation());
+    row.querySelector('.amt').addEventListener('input', (e) => (adminAmounts[p.key] = e.target.value));
+    list.appendChild(row);
+  }
+}
+
+// ======================= UI-переключатели =======================
+function lock() { if (!isTouch && document.pointerLockElement !== renderer.domElement) { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} } }
+function openUI(name) {
+  uiOpen = name;
+  $('pause').classList.add('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  mouseL = mouseR = false;
+  for (const k in keys) keys[k] = false;
+  if (name === 'chat') { $('chat').classList.add('open'); const ci = $('chatInput'); ci.classList.remove('hidden'); ci.focus(); }
+  if (name === 'inv') { renderInventory(); $('inventory').classList.remove('hidden'); }
+  if (name === 'admin') { send({ t: 'adminList' }); renderAdmin(); $('adminPanel').classList.remove('hidden'); }
+}
+function closeUI(relock = true) {
+  const was = uiOpen; uiOpen = null;
+  $('chat').classList.remove('open'); $('chatInput').classList.add('hidden'); $('chatInput').value = ''; $('chatInput').blur();
+  $('inventory').classList.add('hidden'); $('adminPanel').classList.add('hidden');
+  if (was && relock) lock();
+}
+$('invClose').onclick = () => closeUI(); $('adminClose').onclick = () => closeUI();
+$('adminBtn').onclick = () => openUI('admin');
+$('resumeBtn').onclick = () => { $('pause').classList.add('hidden'); lock(); };
+document.addEventListener('pointerlockchange', () => {
+  if (!started || isTouch) return;
+  if (!document.pointerLockElement && !uiOpen) $('pause').classList.remove('hidden');
+  else $('pause').classList.add('hidden');
+});
+renderer.domElement.addEventListener('click', () => { if (started && !uiOpen) lock(); });
+
+$('chatInput').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { const v = e.target.value.trim(); if (v) send({ t: 'chat', text: v }); closeUI(); }
+  else if (e.key === 'Escape') closeUI();
+});
+
+addEventListener('keydown', (e) => {
+  if (!started) return;
+  if (e.target.tagName === 'INPUT') return;
+  if (uiOpen) {
+    if (e.code === 'Escape' || (uiOpen === 'inv' && e.code === 'KeyE') || (uiOpen === 'admin' && e.code === 'KeyP')) { e.preventDefault(); closeUI(); }
+    return;
+  }
+  if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); openUI('chat'); return; }
+  if (e.code === 'Slash') { e.preventDefault(); openUI('chat'); $('chatInput').value = '/'; return; }
+  if (e.code === 'KeyE') { openUI('inv'); return; }
+  if (e.code === 'KeyP') { if (me.admin) openUI('admin'); else toast('Админ-панель доступна только администраторам', true); return; }
+  if (e.code === 'F3') { e.preventDefault(); $('debug').classList.toggle('hidden'); return; }
+  if (e.code.startsWith('Digit') && e.code !== 'Digit0') { select(+e.code.slice(5) - 1); return; }
+  if (e.code === 'KeyF') { toggleFly(); return; }
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!e.repeat) { const now = performance.now(); if (now - lastSpace < 300) { toggleFly(true); lastSpace = 0; } else lastSpace = now; }
+  }
+  if (e.code === 'KeyW' && !e.repeat) { const now = performance.now(); if (now - lastW < 300) P.sprint = true; lastW = now; }
+  if (['Space', 'ShiftLeft', 'ControlLeft', 'Tab'].includes(e.code)) e.preventDefault();
+  keys[e.code] = true;
+});
+addEventListener('keyup', (e) => { keys[e.code] = false; });
+function toggleFly(quiet) {
+  if (!canFly()) { if (!quiet) toast('Полёт выключен. Попросите администратора включить его.', true); return; }
+  P.flying = !P.flying; if (P.flying) P.vel.y = 0;
+  renderStatus();
+}
+addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement !== renderer.domElement) return;
+  P.yaw -= e.movementX * 0.0025; P.pitch -= e.movementY * 0.0025;
+  P.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, P.pitch));
+});
+renderer.domElement.addEventListener('mousedown', (e) => {
+  if (document.pointerLockElement !== renderer.domElement) return;
+  if (e.button === 0) mouseL = true;
+  if (e.button === 2) mouseR = true;
+  if (e.button === 1 && target && PLACEABLE.includes(target.id)) { e.preventDefault(); hotbar[sel] = target.id; renderHotbar(); updateHand(); }
+});
+addEventListener('mouseup', (e) => { if (e.button === 0) mouseL = false; if (e.button === 2) mouseR = false; });
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('wheel', (e) => { if (started && !uiOpen) select(sel + Math.sign(e.deltaY)); }, { passive: true });
+
+// ======================= Сенсорное управление =======================
+const joy = { x: 0, y: 0, id: null };
+const touchState = { jump: false, down: false, break: false, place: false };
+if (isTouch) {
+  const J = $('joy'), K = $('joyKnob');
+  const setJoy = (t) => {
+    const r = J.getBoundingClientRect();
+    let dx = (t.clientX - r.left - r.width / 2) / (r.width / 2), dy = (t.clientY - r.top - r.height / 2) / (r.height / 2);
+    const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+    joy.x = dx; joy.y = -dy; P.sprint = l > 0.95;
+    K.style.left = 40 + dx * 40 + 'px'; K.style.top = 40 + dy * 40 + 'px';
+  };
+  J.addEventListener('touchstart', (e) => { e.preventDefault(); const t = e.changedTouches[0]; joy.id = t.identifier; setJoy(t); });
+  J.addEventListener('touchmove', (e) => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === joy.id) setJoy(t); });
+  const endJoy = (e) => { for (const t of e.changedTouches) if (t.identifier === joy.id) { joy.id = null; joy.x = joy.y = 0; K.style.left = K.style.top = '40px'; } };
+  J.addEventListener('touchend', endJoy); J.addEventListener('touchcancel', endJoy);
+  // обзор пальцем по экрану
+  const looks = new Map();
+  renderer.domElement.addEventListener('touchstart', (e) => { for (const t of e.changedTouches) looks.set(t.identifier, [t.clientX, t.clientY]); });
+  renderer.domElement.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) { const l = looks.get(t.identifier); if (!l) continue;
+      P.yaw -= (t.clientX - l[0]) * 0.006; P.pitch -= (t.clientY - l[1]) * 0.006;
+      P.pitch = Math.max(-1.55, Math.min(1.55, P.pitch)); looks.set(t.identifier, [t.clientX, t.clientY]); }
+  }, { passive: false });
+  const endLook = (e) => { for (const t of e.changedTouches) looks.delete(t.identifier); };
+  renderer.domElement.addEventListener('touchend', endLook); renderer.domElement.addEventListener('touchcancel', endLook);
+  document.querySelectorAll('#touch button').forEach((b) => {
+    const k = b.dataset.k;
+    b.addEventListener('touchstart', (e) => {
+      e.preventDefault(); b.classList.add('active');
+      if (k in touchState) touchState[k] = true;
+      if (k === 'fly') toggleFly();
+      if (k === 'chat') openUI('chat');
+      if (k === 'inv') uiOpen === 'inv' ? closeUI() : openUI('inv');
+      if (k === 'admin') uiOpen === 'admin' ? closeUI() : openUI('admin');
+    });
+    const up = (e) => { e.preventDefault(); b.classList.remove('active'); if (k in touchState) touchState[k] = false; };
+    b.addEventListener('touchend', up); b.addEventListener('touchcancel', up);
+  });
+}
+
+// ======================= Сеть =======================
+function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+function token(nick) {
+  let all = {}; try { all = JSON.parse(localStorage.getItem('bc_tokens') || '{}'); } catch {}
+  const k = nick.toLowerCase();
+  if (!all[k]) { const a = new Uint8Array(16); crypto.getRandomValues(a); all[k] = [...a].map((b) => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('bc_tokens', JSON.stringify(all)); }
+  return all[k];
+}
+$('nick').value = localStorage.getItem('bc_nick') || '';
+$('nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+$('serverPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+$('serverPw').value = localStorage.getItem('bc_serverpw') || '';
+fetch('/config').then((r) => r.json()).then((c) => { if (c.passwordRequired) $('serverPwBox').classList.remove('hidden'); }).catch(() => {});
+$('playBtn').onclick = join;
+setTimeout(() => $('nick').focus(), 50);
+
+function join() {
+  const nick = $('nick').value.trim();
+  if (!nick) { $('joinError').textContent = 'Введите ник'; return; }
+  $('joinError').textContent = 'Подключение…';
+  $('playBtn').disabled = true;
+  if (ws) try { ws.close(); } catch {}
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onopen = () => send({ t: 'join', nick, token: token(nick), password: $('password').value || undefined, serverPassword: $('serverPw').value || undefined });
+  ws.onerror = () => { $('joinError').textContent = 'Не удалось подключиться к серверу'; $('playBtn').disabled = false; };
+  ws.onclose = () => { if (started) { $('disconnected').classList.remove('hidden'); if (document.pointerLockElement) document.exitPointerLock(); } else $('playBtn').disabled = false; };
+  ws.onmessage = (ev) => handle(JSON.parse(ev.data), nick);
+}
+
+function handle(m, nick) {
+  switch (m.t) {
+    case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
+    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'block': setBlockLocal(m.x, m.y, m.z, m.id); break;
+    case 'inv': inventory = m.inventory; if (me) me.inventory = inventory; renderHotbar(); if (uiOpen === 'inv') renderInventory(); break;
+    case 'pos': for (const [id, x, y, z, ry, rx, mv, fl] of m.list) { if (id === myId) continue; const r = remotes.get(id); if (r) { Object.assign(r.target, { x, y, z, ry, rx }); r.moving = !!mv; r.fly = !!fl; } } break;
+    case 'pjoin': addRemote(m); break;
+    case 'pleave': removeRemote(m.id); break;
+    case 'pinfo': {
+      const r = remotes.get(m.id);
+      if (r && (r.admin !== m.admin)) { r.admin = m.admin; r.av.group.remove(r.av.label); r.av.label = nameSprite(r.nick, m.admin); r.av.group.add(r.av.label); }
+      break;
+    }
+    case 'state': {
+      const old = me; me = m.player; inventory = me.inventory || {};
+      if (old) {
+        if (old.creative !== me.creative) toast(me.creative ? 'Вам включили креатив: бесконечные блоки и мгновенное ломание' : 'Креатив выключен — режим выживания');
+        if (old.flight !== me.flight) toast(me.flight ? 'Вам разрешили полёт! Двойной пробел или F' : 'Полёт выключен');
+        if (old.admin !== me.admin) toast(me.admin ? 'Вам выданы права администратора! Нажмите P' : 'Права администратора сняты', !me.admin);
+        if (old.coins !== me.coins) toast((me.coins > old.coins ? '+' : '−') + Math.abs(me.coins - old.coins).toLocaleString('ru-RU') + ' монет 🪙', me.coins < old.coins);
+      }
+      if (!me.flight) P.flying = false;
+      if (!me.admin && uiOpen === 'admin') closeUI();
+      renderStatus(); renderHotbar();
+      if (uiOpen === 'inv') renderInventory();
+      break;
+    }
+    case 'adminList': adminPlayers = m.players; if (uiOpen === 'admin') renderAdmin(); break;
+    case 'adminResult': if (!m.ok) toast(m.error, true); break;
+    case 'chat': chatLine(m); break;
+    case 'teleport': P.pos.set(m.pos.x, m.pos.y, m.pos.z); P.vel.set(0, 0, 0); break;
+  }
+}
+
+function startGame(m) {
+  myId = m.id; me = m.player; inventory = me.inventory || {}; spawn = m.spawn;
+  gen = createGenerator(m.seed);
+  // генерируем чанки и применяем изменения игроков
+  for (let cz = 0; cz < WORLD_CHUNKS; cz++) for (let cx = 0; cx < WORLD_CHUNKS; cx++) chunks[ci(cx, cz)] = gen.generateChunk(cx, cz);
+  for (const [k, id] of Object.entries(m.edits)) { const [x, y, z] = k.split(',').map(Number); const c = chunks[ci(x >> 4, z >> 4)]; if (c) c[(x & 15) + (z & 15) * 16 + y * 256] = id; }
+  P.pos.set(m.pos.x, m.pos.y, m.pos.z);
+  // порядок построения: от ближних к дальним
+  const order = [];
+  for (let cz = 0; cz < WORLD_CHUNKS; cz++) for (let cx = 0; cx < WORLD_CHUNKS; cx++) order.push([cx, cz, Math.hypot(cx * 16 + 8 - P.pos.x, cz * 16 + 8 - P.pos.z)]);
+  order.sort((a, b) => a[2] - b[2]);
+  buildQueue = order.map((o) => [o[0], o[1]]);
+  for (const r of m.players) addRemote(r);
+  $('join').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  if (isTouch) $('touch').classList.remove('hidden');
+  started = true;
+  renderStatus(); renderHotbar(); updateHand();
+  if (!isTouch) $('pause').classList.remove('hidden');
+  chatLine({ sys: true, kind: 'info', text: 'Добро пожаловать! T — чат, E — инвентарь, /help — команды' + (me.admin ? ', P — админ-панель' : '') });
+  window.__game = { get me() { return me; }, get fps() { return fps; }, get dbg() { return { mouseL, target, breakProg, locked: document.pointerLockElement === renderer.domElement }; }, P, getBlock, remotes, get ready() { return buildQueue.length === 0; } };
+}
+let buildQueue = [];
+
+// ======================= Главный цикл =======================
+let last = performance.now(), sendT = 0, fpsT = 0, frames = 0, fps = 0, lastSent = '';
+function frame(now) {
+  requestAnimationFrame(frame);
+  const rdt = Math.min(0.25, (now - last) / 1000), dt = Math.min(0.05, rdt); last = now;
+  if (!started) return;
+  // построение мешей (несколько за кадр)
+  const t0 = performance.now();
+  while (buildQueue.length && performance.now() - t0 < 12) { const [cx, cz] = buildQueue.shift(); buildChunk(cx, cz); }
+  let n = 0;
+  for (const k of dirty) { if (n++ > 6) break; dirty.delete(k); if (chunks[k] && (meshes[k] || !buildQueue.length)) buildChunk(k % WORLD_CHUNKS, Math.floor(k / WORLD_CHUNKS)); }
+
+  const active = isTouch ? !uiOpen : document.pointerLockElement === renderer.domElement;
+  if (!active) { for (const k in keys) keys[k] = false; mouseL = mouseR = false; }
+  const nearReady = meshes[ci(Math.max(0, Math.min(WORLD_CHUNKS - 1, Math.floor(P.pos.x / 16))), Math.max(0, Math.min(WORLD_CHUNKS - 1, Math.floor(P.pos.z / 16))))];
+  if (nearReady) physics(dt);
+  const eye = P.sneak && !P.flying ? 1.32 : 1.62;
+  camera.position.set(P.pos.x, P.pos.y + eye, P.pos.z);
+  camera.rotation.set(P.pitch, P.yaw, 0);
+  const tf = P.sprint && (P.vel.x ** 2 + P.vel.z ** 2) > 20 ? 80 : 70;
+  if (Math.abs(camera.fov - tf) > 0.1) { camera.fov += (tf - camera.fov) * Math.min(1, dt * 8); camera.updateProjectionMatrix(); }
+  if (active) interact(rdt); else { outline.visible = false; crackMesh.visible = false; target = active ? target : raycast(5); if (target) { outline.visible = true; outline.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5); } }
+  // покачивание руки
+  swing = Math.max(0, swing - dt * 4);
+  const walk = P.onGround ? Math.hypot(P.vel.x, P.vel.z) : 0;
+  const bob = Math.sin(now / 1000 * 10) * 0.02 * Math.min(1, walk / 4);
+  hand.position.set(0.55 + bob, -0.5 - Math.abs(bob) - Math.sin(swing * Math.PI) * 0.15, -0.9 - Math.sin(swing * Math.PI) * 0.1);
+  hand.rotation.x = -Math.sin(swing * Math.PI) * 0.6;
+  updateRemotes(dt);
+  scene.userData.clouds.offset.x += dt * 0.002;
+  // отправка позиции
+  sendT += dt;
+  if (sendT > 0.066) {
+    sendT = 0;
+    const moving = Math.hypot(P.vel.x, P.vel.z) > 0.5;
+    const msg = { t: 'pos', x: +P.pos.x.toFixed(2), y: +P.pos.y.toFixed(2), z: +P.pos.z.toFixed(2), ry: +P.yaw.toFixed(2), rx: +P.pitch.toFixed(2), mv: moving ? 1 : 0, fl: P.flying ? 1 : 0 };
+    const s = JSON.stringify(msg); if (s !== lastSent) { lastSent = s; ws.send(s); }
+  }
+  frames++; fpsT += dt;
+  if (fpsT >= 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; renderStatus();
+    if (!$('debug').classList.contains('hidden')) $('debug').textContent = `FPS: ${fps}\nXYZ: ${P.pos.x.toFixed(1)} / ${P.pos.y.toFixed(1)} / ${P.pos.z.toFixed(1)}\nИгроков онлайн: ${remotes.size + 1}\nБлок: ${target ? BLOCKS[target.id].name + ' ' + target.x + ',' + target.y + ',' + target.z : '—'}`; }
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);

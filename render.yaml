@@ -1,0 +1,18 @@
+# Blueprint для Render (бесплатный веб-сервис)
+services:
+  - type: web
+    name: blokcraft
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: SERVER_PASSWORD
+        sync: false        # пароль для друзей — введите при создании сервиса
+      - key: ADMIN_PASSWORD
+        generateValue: true # пароль владельца — Render сгенерирует сам (виден в Environment)
+      - key: DATA_DIR
+        value: ./data
