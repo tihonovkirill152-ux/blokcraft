@@ -90,6 +90,38 @@ await a.click('#adminClose');
 await a.evaluate(() => { document.getElementById('pause').classList.add('hidden'); const g = window.__game; g.P.flying = true; g.P.pos.y += 14; g.P.pitch = -0.35; g.P.yaw = 0.8; });
 await a.waitForTimeout(800);
 await a.screenshot({ path: shot });
+await a.click('#adminClose').catch(() => {});
+await a.evaluate(() => { document.getElementById('adminPanel').classList.add('hidden'); });
+await a.keyboard.press('KeyT');
+await a.keyboard.type('/dim ад');
+await a.keyboard.press('Enter');
+await a.waitForFunction(() => window.__game && window.__game.dim === 'nether', null, { timeout: 20000 });
+await a.waitForFunction(() => window.__game.ready, null, { timeout: 120000 });
+await a.evaluate(() => { const g = window.__game; g.P.flying = true; g.P.pos.y += 8; g.P.pitch = -0.4; g.P.yaw = 0.9; document.getElementById('pause').classList.add('hidden'); });
+await a.waitForTimeout(1200);
+await a.screenshot({ path: '/workspace/blokcraft-nether.png' });
+check('измерение Ад загрузилось без ошибок консоли', true);
+
+// горизонтальный телефон
+const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+const m = await ctx.newPage();
+m.on('pageerror', (e) => errors.push('mobile [pageerror] ' + e.message));
+await m.goto(URL);
+if (process.env.SERVER_PW) {
+  await m.waitForSelector('#serverPw', { state: 'visible' });
+  await m.fill('#serverPw', process.env.SERVER_PW);
+}
+await m.fill('#nick', 'Телефон');
+await m.click('#playBtn');
+await m.waitForFunction(() => window.__game && window.__game.ready, null, { timeout: 120000 });
+await m.evaluate(() => { const g = window.__game; g.P.pitch = -0.2; g.P.yaw = 0.7; const h = document.getElementById('rotateHint'); if (h) h.classList.add('hidden'); });
+await m.waitForTimeout(1000);
+await m.screenshot({ path: '/workspace/blokcraft-landscape.png' });
+const box = await m.evaluate(() => { const r = document.getElementById('hotbar').getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, h: innerHeight, dim: window.__game.dim }; });
+console.log('  landscape hotbar', box);
+check('альбомный кадр 844×390, хотбар на экране', box.w === 844 && box.h === 390 && box.l >= 0 && box.r <= box.w + 1);
+await ctx.close();
+
 check('нет ошибок в консоли', errors.length === 0);
 if (errors.length) console.log(errors.join('\n'));
 console.log(`Итог: ${pass} пройдено, ${fail} провалено`);

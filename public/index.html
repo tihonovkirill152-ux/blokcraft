@@ -31,7 +31,8 @@
     <div class="help">
       <b>Управление:</b> WASD — ходьба, мышь — обзор, Пробел — прыжок, двойной Пробел или F — полёт (если разрешён),
       Shift — присесть / вниз в полёте, двойное W или Ctrl — бег, ЛКМ — сломать, ПКМ — поставить, 1–9 / колесо — выбор блока,
-      E — инвентарь, T или Enter — чат, P — админ-панель, F3 — отладка.
+      E — инвентарь и крафт, T или Enter — чат, P — админ-панель, F3 — отладка.
+      Портал в Ад: рамка из обсидиана 4×5, клик или огниво. Портал в Энд можно найти в мире или поставить в креативе.
     </div>
   </div>
 </div>
@@ -61,7 +62,9 @@
   <div id="topright">
     <div id="coins" class="chip">🪙 <span id="coinVal">0</span></div>
     <div id="modeChip" class="chip">Выживание</div>
+    <div id="dimChip" class="chip">Мир: Обычный мир</div>
     <div id="flyChip" class="chip">Полёт: выкл</div>
+    <button id="fsBtn" class="mc-btn hidden" type="button">На весь экран</button>
     <div id="adminChip" class="chip admin hidden">👑 Админ</div>
     <button id="adminBtn" class="mc-btn hidden">Админ-панель (P)</button>
   </div>
@@ -75,9 +78,11 @@
 <!-- Инвентарь -->
 <div id="inventory" class="overlay hidden">
   <div class="panel">
-    <h2>Инвентарь</h2>
-    <div class="help">Нажмите на блок, чтобы положить его в выбранный слот панели. E или Esc — закрыть.</div>
+    <h2>Инвентарь и крафт</h2>
+    <div class="help">Нажмите на предмет, чтобы положить его в выбранный слот панели. Ниже — рецепты крафта. E или Esc — закрыть.</div>
     <div id="invGrid"></div>
+    <h3 class="invh">Крафт</h3>
+    <div id="craftList"></div>
     <button class="mc-btn" id="invClose">Закрыть</button>
   </div>
 </div>
@@ -106,6 +111,15 @@
     <button data-k="chat">💬</button>
     <button data-k="inv">🎒</button>
     <button data-k="admin" class="adminonly">👑</button>
+    <button data-k="fs" title="На весь экран">⛶</button>
+  </div>
+</div>
+
+<div id="rotateHint" class="overlay hidden">
+  <div class="panel">
+    <h2>Поверните телефон</h2>
+    <p>Игра рассчитана на горизонтальный экран. Поверните телефон набок.</p>
+    <button class="mc-btn big" id="fsBtnHint" type="button">На весь экран</button>
   </div>
 </div>
 

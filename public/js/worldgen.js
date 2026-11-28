@@ -8,28 +8,44 @@ export const SEA = 20;
 export const B = {
   AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SAND: 4, WATER: 5, LOG: 6, LEAVES: 7,
   PLANKS: 8, COBBLE: 9, GLASS: 10, BRICK: 11, BEDROCK: 12, GRAVEL: 13, WOOL: 14, GOLD: 15,
+  COAL_ORE: 16, IRON_ORE: 17, DIAMOND_ORE: 18,
+  NETHERRACK: 19, SOUL_SAND: 20, GLOWSTONE: 21, LAVA: 22, NETHER_BRICK: 23,
+  END_STONE: 24, OBSIDIAN: 25, PORTAL: 26, END_PORTAL: 27,
 };
 
 // tex: [верх, низ, бок] — индексы тайлов в атласе
+// tool / needTool / minTier — правила добычи; drop — что падает (0 = ничего)
 export const BLOCKS = [
   { name: 'Воздух', solid: false, transparent: true },
-  { name: 'Трава', solid: true, tex: [0, 2, 1], hardness: 0.6, drop: B.DIRT },
-  { name: 'Земля', solid: true, tex: [2, 2, 2], hardness: 0.5 },
-  { name: 'Камень', solid: true, tex: [3, 3, 3], hardness: 1.5, drop: B.COBBLE },
-  { name: 'Песок', solid: true, tex: [4, 4, 4], hardness: 0.5 },
+  { name: 'Трава', solid: true, tex: [0, 2, 1], hardness: 0.6, drop: B.DIRT, tool: 'shovel' },
+  { name: 'Земля', solid: true, tex: [2, 2, 2], hardness: 0.5, tool: 'shovel' },
+  { name: 'Камень', solid: true, tex: [3, 3, 3], hardness: 1.5, drop: B.COBBLE, tool: 'pickaxe', needTool: 'pickaxe' },
+  { name: 'Песок', solid: true, tex: [4, 4, 4], hardness: 0.5, tool: 'shovel' },
   { name: 'Вода', solid: false, transparent: true, liquid: true, tex: [5, 5, 5] },
-  { name: 'Бревно', solid: true, tex: [7, 7, 6], hardness: 1.0 },
-  { name: 'Листва', solid: true, transparent: true, cutout: true, tex: [8, 8, 8], hardness: 0.2 },
-  { name: 'Доски', solid: true, tex: [9, 9, 9], hardness: 1.0 },
-  { name: 'Булыжник', solid: true, tex: [10, 10, 10], hardness: 1.7 },
-  { name: 'Стекло', solid: true, transparent: true, cutout: true, tex: [11, 11, 11], hardness: 0.3 },
-  { name: 'Кирпич', solid: true, tex: [12, 12, 12], hardness: 1.8 },
+  { name: 'Бревно', solid: true, tex: [7, 7, 6], hardness: 1.0, tool: 'axe' },
+  { name: 'Листва', solid: true, transparent: true, cutout: true, tex: [8, 8, 8], hardness: 0.2, tool: 'axe', drop: 0 },
+  { name: 'Доски', solid: true, tex: [9, 9, 9], hardness: 1.0, tool: 'axe' },
+  { name: 'Булыжник', solid: true, tex: [10, 10, 10], hardness: 1.7, tool: 'pickaxe', needTool: 'pickaxe' },
+  { name: 'Стекло', solid: true, transparent: true, cutout: true, tex: [11, 11, 11], hardness: 0.3, drop: 0 },
+  { name: 'Кирпич', solid: true, tex: [12, 12, 12], hardness: 1.8, tool: 'pickaxe', needTool: 'pickaxe' },
   { name: 'Бедрок', solid: true, tex: [13, 13, 13], hardness: Infinity, unbreakable: true },
-  { name: 'Гравий', solid: true, tex: [14, 14, 14], hardness: 0.6 },
+  { name: 'Гравий', solid: true, tex: [14, 14, 14], hardness: 0.6, tool: 'shovel' },
   { name: 'Шерсть', solid: true, tex: [15, 15, 15], hardness: 0.6 },
-  { name: 'Золотой блок', solid: true, tex: [16, 16, 16], hardness: 2.5 },
+  { name: 'Золотой блок', solid: true, tex: [16, 16, 16], hardness: 2.5, tool: 'pickaxe', needTool: 'pickaxe' },
+  { name: 'Угольная руда', solid: true, tex: [17, 17, 17], hardness: 1.5, tool: 'pickaxe', needTool: 'pickaxe', drop: 130 }, // I.COAL
+  { name: 'Железная руда', solid: true, tex: [18, 18, 18], hardness: 1.8, tool: 'pickaxe', needTool: 'pickaxe', drop: 131, minTier: 'stone' },
+  { name: 'Алмазная руда', solid: true, tex: [19, 19, 19], hardness: 2.5, tool: 'pickaxe', needTool: 'pickaxe', drop: 132, minTier: 'iron' },
+  { name: 'Адский камень', solid: true, tex: [20, 20, 20], hardness: 0.4, tool: 'pickaxe' },
+  { name: 'Песок душ', solid: true, tex: [21, 21, 21], hardness: 0.5, tool: 'shovel' },
+  { name: 'Светокамень', solid: true, tex: [22, 22, 22], hardness: 0.3, tool: 'pickaxe', emit: 1 },
+  { name: 'Лава', solid: false, transparent: true, liquid: true, tex: [23, 23, 23] },
+  { name: 'Адский кирпич', solid: true, tex: [24, 24, 24], hardness: 1.5, tool: 'pickaxe', needTool: 'pickaxe' },
+  { name: 'Эндерняк', solid: true, tex: [25, 25, 25], hardness: 2.0, tool: 'pickaxe', needTool: 'pickaxe' },
+  { name: 'Обсидиан', solid: true, tex: [26, 26, 26], hardness: 10, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'diamond' },
+  { name: 'Портал в Ад', solid: false, transparent: true, portal: 'nether', tex: [27, 27, 27] },
+  { name: 'Портал в Энд', solid: false, transparent: true, portal: 'end', tex: [28, 28, 28] },
 ];
-export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15];
+export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27];
 
 function mulberry(a) {
   return function () {
@@ -47,8 +63,8 @@ export function hash2(x, z, seed) {
   return (h >>> 0) / 4294967296;
 }
 
-export function createGenerator(seed) {
-  const rnd = mulberry(seed);
+export function createGenerator(seed, dim = 'overworld') {
+  const rnd = mulberry(seed + (dim === 'nether' ? 901 : dim === 'end' ? 1703 : 0));
   const perm = new Uint8Array(512);
   const p = Array.from({ length: 256 }, (_, i) => i);
   for (let i = 255; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
@@ -71,18 +87,28 @@ export function createGenerator(seed) {
     const k = x * 4096 + z;
     let h = hCache.get(k);
     if (h !== undefined) return h;
-    const base = fbm(x * 0.008 + 100.5, z * 0.008 + 100.5, 4);
-    const hills = fbm(x * 0.03 + 0.5, z * 0.03 + 0.5, 3);
-    const mount = Math.max(0, fbm(x * 0.006 + 300.5, z * 0.006 + 300.5, 3) - 0.05) * 60;
-    h = Math.floor(SEA + 3 + base * 16 + hills * 5 + mount);
-    const cx = WORLD_SIZE / 2, d = Math.max(Math.abs(x - cx), Math.abs(z - cx)) / cx;
-    if (d > 0.82) h = Math.floor(h - (d - 0.82) * 80);
-    h = Math.max(3, Math.min(HEIGHT - 10, h));
+    if (dim === 'nether') {
+      h = Math.floor(18 + fbm(x * 0.025 + 0.5, z * 0.025 + 0.5, 4) * 22 + fbm(x * 0.08, z * 0.08, 2) * 6);
+      h = Math.max(8, Math.min(50, h));
+    } else if (dim === 'end') {
+      const cx = WORLD_SIZE / 2, d = Math.hypot(x - cx, z - cx);
+      const island = 36 + fbm(x * 0.05, z * 0.05, 3) * 8;
+      h = d < island ? Math.floor(40 + fbm(x * 0.04, z * 0.04, 3) * 6) : 0;
+    } else {
+      const base = fbm(x * 0.008 + 100.5, z * 0.008 + 100.5, 4);
+      const hills = fbm(x * 0.03 + 0.5, z * 0.03 + 0.5, 3);
+      const mount = Math.max(0, fbm(x * 0.006 + 300.5, z * 0.006 + 300.5, 3) - 0.05) * 60;
+      h = Math.floor(SEA + 3 + base * 16 + hills * 5 + mount);
+      const cx = WORLD_SIZE / 2, d = Math.max(Math.abs(x - cx), Math.abs(z - cx)) / cx;
+      if (d > 0.82) h = Math.floor(h - (d - 0.82) * 80);
+      h = Math.max(3, Math.min(HEIGHT - 10, h));
+    }
     hCache.set(k, h);
     return h;
   }
 
   function treeAt(x, z) {
+    if (dim !== 'overworld') return 0;
     if (x < 3 || z < 3 || x > WORLD_SIZE - 4 || z > WORLD_SIZE - 4) return 0;
     const h = heightAt(x, z);
     if (h <= SEA + 1 || h > SEA + 26) return 0;
@@ -92,9 +118,92 @@ export function createGenerator(seed) {
     return 0;
   }
 
+  function oreAt(x, y, z, h) {
+    if (y >= h - 3 || y < 2) return B.STONE;
+    if (y <= 14 && hash2(x, y * 7, z + seed + 91) < 0.012) return B.DIAMOND_ORE;
+    if (y <= 36 && hash2(x, y * 5, z + seed + 52) < 0.035) return B.IRON_ORE;
+    if (y <= 50 && hash2(x, y * 3, z + seed + 17) < 0.07) return B.COAL_ORE;
+    if (y <= 12 && hash2(x, y, z + seed + 77) < 0.008) return B.OBSIDIAN;
+    return B.STONE;
+  }
+
   function generateChunk(cx, cz) {
     const data = new Uint8Array(CHUNK * CHUNK * HEIGHT);
     const idx = (x, y, z) => x + z * CHUNK + y * CHUNK * CHUNK;
+    const set = (bx, by, bz, b, onlyAir) => {
+      const lx = bx - cx * CHUNK, lz = bz - cz * CHUNK;
+      if (lx < 0 || lz < 0 || lx >= CHUNK || lz >= CHUNK || by < 0 || by >= HEIGHT) return;
+      const i = idx(lx, by, lz);
+      if (onlyAir && data[i] !== B.AIR) return;
+      data[i] = b;
+    };
+
+    if (dim === 'nether') {
+      for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
+        const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
+        const h = heightAt(x, z);
+        const soul = hash2(x >> 2, z >> 2, seed + 5) < 0.18;
+        for (let y = 0; y < HEIGHT; y++) {
+          let b = B.AIR;
+          if (y === 0 || y === HEIGHT - 1) b = B.BEDROCK;
+          else if (y === 1 || y === HEIGHT - 2) b = hash2(x, y, z + seed) < 0.6 ? B.BEDROCK : B.NETHERRACK;
+          else if (y < h) {
+            b = (soul && y > h - 3) ? B.SOUL_SAND : B.NETHERRACK;
+            if (y > 2 && y < 20 && hash2(x, y, z + seed + 8) < 0.015) b = B.LAVA;
+          } else if (y <= 16) b = B.LAVA;
+          else if (y > 50 && y < HEIGHT - 3 && hash2(x, y, z + seed + 3) < 0.04) b = B.NETHERRACK;
+          data[idx(lx, y, lz)] = b;
+        }
+      }
+      // светокамень под потолком
+      for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
+        const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
+        if (hash2(x, z, seed + 40) < 0.02) {
+          const top = HEIGHT - 3;
+          const len = 1 + Math.floor(hash2(x + 1, z, seed) * 3);
+          for (let i = 0; i < len; i++) set(x, top - i, z, B.GLOWSTONE, true);
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (hash2(x + dx, z + dz, seed + 41) < 0.5) set(x + dx, top, z + dz, B.GLOWSTONE, true);
+        }
+      }
+      return data;
+    }
+
+    if (dim === 'end') {
+      const cc = WORLD_SIZE / 2;
+      for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
+        const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
+        const h = heightAt(x, z);
+        for (let y = 0; y < HEIGHT; y++) {
+          let b = B.AIR;
+          if (h > 0 && y <= h && y >= h - 8) b = B.END_STONE;
+          else if (h > 0 && y < h - 8 && y > h - 16 && hash2(x, y, z) < 0.7) b = B.END_STONE;
+          data[idx(lx, y, lz)] = b;
+        }
+      }
+      // столбы обсидиана по кругу
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + 0.2;
+        const px = Math.round(cc + Math.cos(ang) * 22), pz = Math.round(cc + Math.sin(ang) * 22);
+        const ph = 48 + (i % 3) * 3;
+        for (let y = 41; y < ph; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+          if (Math.abs(dx) + Math.abs(dz) === 2 && y < ph - 1) continue;
+          set(px + dx, y, pz + dz, B.OBSIDIAN, false);
+        }
+        set(px, ph, pz, B.GLOWSTONE, false);
+      }
+      // портал обратно в центре
+      if (cx === Math.floor(cc / CHUNK) && cz === Math.floor(cc / CHUNK) ||
+          Math.abs(cx * CHUNK + 8 - cc) < 20 && Math.abs(cz * CHUNK + 8 - cc) < 20) {
+        for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+          set(cc + dx, 41, cc + dz, B.END_STONE, false);
+          if (Math.max(Math.abs(dx), Math.abs(dz)) === 2) set(cc + dx, 42, cc + dz, B.OBSIDIAN, false);
+        }
+        set(cc, 42, cc, B.END_PORTAL, false);
+      }
+      return data;
+    }
+
+    // обычный мир
     for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
       const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
       const h = heightAt(x, z);
@@ -104,7 +213,7 @@ export function createGenerator(seed) {
         let b = B.AIR;
         if (y === 0) b = B.BEDROCK;
         else if (y === 1 && hash2(x, z, seed + 1) < 0.5) b = B.BEDROCK;
-        else if (y < h - 3) b = B.STONE;
+        else if (y < h - 3) b = oreAt(x, y, z, h);
         else if (y < h) b = beach ? (gravel ? B.GRAVEL : B.SAND) : B.DIRT;
         else if (y === h) b = beach ? (gravel ? B.GRAVEL : B.SAND) : (h > SEA + 30 ? B.STONE : B.GRASS);
         else if (y <= SEA) b = B.WATER;
@@ -116,13 +225,6 @@ export function createGenerator(seed) {
       if (!th) continue;
       const base = heightAt(x, z) + 1;
       const top = base + th;
-      const set = (bx, by, bz, b, onlyAir) => {
-        const lx = bx - cx * CHUNK, lz = bz - cz * CHUNK;
-        if (lx < 0 || lz < 0 || lx >= CHUNK || lz >= CHUNK || by < 0 || by >= HEIGHT) return;
-        const i = idx(lx, by, lz);
-        if (onlyAir && data[i] !== B.AIR) return;
-        data[i] = b;
-      };
       for (let y = top - 3; y <= top; y++) {
         const r = y >= top - 1 ? 1 : 2;
         for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
@@ -133,7 +235,50 @@ export function createGenerator(seed) {
       for (let y = base; y < top; y++) set(x, y, z, B.LOG, false);
       set(x, base - 1, z, B.DIRT, false);
     }
+    // портал в Энд — небольшая площадка в дальнем углу
+    const ex = 160, ez = 160, eh = heightAt(ex, ez);
+    if (eh > SEA && cx * CHUNK - 4 <= ex && (cx + 1) * CHUNK + 4 > ex && cz * CHUNK - 4 <= ez && (cz + 1) * CHUNK + 4 > ez) {
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+        set(ex + dx, eh, ez + dz, B.END_STONE, false);
+        if (Math.max(Math.abs(dx), Math.abs(dz)) === 2) set(ex + dx, eh + 1, ez + dz, B.OBSIDIAN, false);
+      }
+      set(ex, eh + 1, ez, B.END_PORTAL, false);
+    }
     return data;
   }
-  return { heightAt, generateChunk, seed };
+  return { heightAt, generateChunk, seed, dim };
+}
+
+// Рамка портала в Ад: внутренность 2×3 (рамка 4×5) в плоскости XY или ZY
+export function findPortalFrame(get, x, y, z) {
+  for (const axis of ['x', 'z']) {
+    const hor = axis === 'x' ? (v) => [v, 0] : (v) => [0, v];
+    for (const w of [2, 3]) for (const h of [3, 4, 5]) {
+      for (let ox = -w; ox <= 0; ox++) for (let oy = -h; oy <= 0; oy++) {
+        const x0 = x + (axis === 'x' ? ox : 0), z0 = z + (axis === 'z' ? ox : 0), y0 = y + oy;
+        // клик должен попадать во внутренность или на рамку
+        const onFrameOrIn = (axis === 'x' ? (x >= x0 - 1 && x <= x0 + w) : (z >= z0 - 1 && z <= z0 + w)) && y >= y0 - 1 && y <= y0 + h;
+        if (!onFrameOrIn) continue;
+        let ok = true;
+        for (let i = -1; i <= w && ok; i++) for (let j = -1; j <= h && ok; j++) {
+          const [dx, dz] = hor(i);
+          const id = get(x0 + dx, y0 + j, z0 + dz);
+          const edge = i === -1 || i === w || j === -1 || j === h;
+          if (edge) { if (id !== B.OBSIDIAN) ok = false; }
+          else if (id !== B.AIR && id !== B.PORTAL) ok = false;
+        }
+        if (ok) return { axis, x0, y0, z0, w, h };
+      }
+    }
+  }
+  return null;
+}
+export function portalCells(frame) {
+  const cells = [];
+  for (let i = 0; i < frame.w; i++) for (let j = 0; j < frame.h; j++) {
+    const x = frame.x0 + (frame.axis === 'x' ? i : 0);
+    const z = frame.z0 + (frame.axis === 'z' ? i : 0);
+    cells.push([x, frame.y0 + j, z]);
+  }
+  return cells;
 }

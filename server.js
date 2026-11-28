@@ -6,13 +6,13 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE } from './public/js/worldgen.js';
+import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells } from './public/js/worldgen.js';
+import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool } from './public/js/items.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
-const WORLD_FILE = path.join(DATA_DIR, 'world.json');
 const PLAYERS_FILE = path.join(DATA_DIR, 'players.json');
 const PW_FILE = path.join(DATA_DIR, 'admin-password.txt');
 
@@ -25,7 +25,6 @@ function writeJSONAtomic(file, obj) {
   fs.renameSync(tmp, file);
 }
 
-// ---------- пароль администратора ----------
 let ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 if (!ADMIN_PASSWORD) {
   try { ADMIN_PASSWORD = fs.readFileSync(PW_FILE, 'utf8').trim(); } catch {}
@@ -34,35 +33,77 @@ if (!ADMIN_PASSWORD) {
     fs.writeFileSync(PW_FILE, ADMIN_PASSWORD + '\n');
   }
 }
-
-// Пароль для входа на сервер (приватный сервер). Пусто = вход открыт всем.
 const SERVER_PASSWORD = process.env.SERVER_PASSWORD || '';
 const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-// ---------- мир ----------
-const world = readJSON(WORLD_FILE, null) || { seed: Math.floor(Math.random() * 1e9), edits: {} };
-const gen = createGenerator(world.seed);
-const chunkCache = new Map();
-function baseBlock(x, y, z) {
-  const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
-  const k = cx + ',' + cz;
-  let c = chunkCache.get(k);
-  if (!c) { c = gen.generateChunk(cx, cz); chunkCache.set(k, c); }
-  return c[(x - cx * CHUNK) + (z - cz * CHUNK) * CHUNK + y * CHUNK * CHUNK];
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const NICK_RE = /^[\p{L}\p{N}_\-\.]{2,16}$/u;
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const isInt = (v) => Number.isInteger(v);
+
+// ---------- миры по измерениям ----------
+function worldFile(dim) { return path.join(DATA_DIR, dim === 'overworld' ? 'world.json' : `world-${dim}.json`); }
+function makeWorld(dim, seed) {
+  let data = readJSON(worldFile(dim), null);
+  if (!data || typeof data.seed !== 'number') data = { seed: seed, edits: {} };
+  if (!data.edits) data.edits = {};
+  const gen = createGenerator(data.seed, dim);
+  const chunkCache = new Map();
+  function baseBlock(x, y, z) {
+    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) return B.AIR;
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+    const k = cx + ',' + cz;
+    let c = chunkCache.get(k);
+    if (!c) { c = gen.generateChunk(cx, cz); chunkCache.set(k, c); }
+    return c[(x - cx * CHUNK) + (z - cz * CHUNK) * CHUNK + y * CHUNK * CHUNK];
+  }
+  function getBlock(x, y, z) {
+    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) return B.AIR;
+    const e = data.edits[x + ',' + y + ',' + z];
+    return e !== undefined ? e : baseBlock(x, y, z);
+  }
+  function setBlock(x, y, z, id) {
+    const key = x + ',' + y + ',' + z;
+    if (baseBlock(x, y, z) === id) delete data.edits[key]; else data.edits[key] = id;
+    scheduleSave();
+  }
+  return { dim, data, gen, getBlock, setBlock };
 }
-function getBlock(x, y, z) {
-  if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) return B.AIR;
-  const e = world.edits[x + ',' + y + ',' + z];
-  return e !== undefined ? e : baseBlock(x, y, z);
-}
-function setBlock(x, y, z, id) {
-  const key = x + ',' + y + ',' + z;
-  if (baseBlock(x, y, z) === id) delete world.edits[key]; else world.edits[key] = id;
-  scheduleSave();
+
+const overSeed = (readJSON(worldFile('overworld'), null) || {}).seed ?? Math.floor(Math.random() * 1e9);
+const worlds = {
+  overworld: makeWorld('overworld', overSeed),
+  nether: makeWorld('nether', (overSeed + 901) | 0),
+  end: makeWorld('end', (overSeed + 1703) | 0),
+};
+const W = (dim) => worlds[dim] || worlds.overworld;
+
+function spawnPoint(dim = 'overworld', spread = 0) {
+  const w = W(dim);
+  const c = Math.floor(WORLD_SIZE / 2);
+  const ox = Math.round((Math.random() * 2 - 1) * spread), oz = Math.round((Math.random() * 2 - 1) * spread);
+  const prefer = dim === 'nether' ? [B.NETHERRACK, B.SOUL_SAND, B.NETHER_BRICK]
+    : dim === 'end' ? [B.END_STONE, B.OBSIDIAN]
+    : [B.GRASS, B.SAND, B.DIRT, B.STONE];
+  const okGround = (g) => prefer.includes(g) || BLOCKS[g]?.solid;
+  for (let pass = 0; pass < 2; pass++) {
+    const want = pass === 0 ? prefer : null;
+    for (let r = 0; r < 80; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+      const x = c + ox + dx, z = c + oz + dz;
+      if (x < 2 || z < 2 || x >= WORLD_SIZE - 2 || z >= WORLD_SIZE - 2) continue;
+      let y = HEIGHT - 2;
+      while (y > 0 && !BLOCKS[w.getBlock(x, y, z)]?.solid) y--;
+      const g = w.getBlock(x, y, z);
+      if ((!want || want.includes(g)) && okGround(g) && w.getBlock(x, y + 1, z) === B.AIR && w.getBlock(x, y + 2, z) === B.AIR && w.getBlock(x, y + 1, z) !== B.LAVA)
+        return { x: x + 0.5, y: y + 1.01, z: z + 0.5 };
+    }
+  }
+  return { x: c + 0.5, y: dim === 'end' ? 44 : 40, z: c + 0.5 };
 }
 
 // ---------- игроки ----------
-const players = readJSON(PLAYERS_FILE, {}); // ключ: ник в нижнем регистре
+const players = readJSON(PLAYERS_FILE, {});
 let saveTimer = null;
 function scheduleSave() {
   if (saveTimer) return;
@@ -71,35 +112,26 @@ function scheduleSave() {
 function saveAll() {
   clearTimeout(saveTimer); saveTimer = null;
   try {
-    writeJSONAtomic(WORLD_FILE, world);
+    for (const dim of DIM_IDS) writeJSONAtomic(worldFile(dim), worlds[dim].data);
     writeJSONAtomic(PLAYERS_FILE, players);
   } catch (e) { console.error('Ошибка сохранения', e); }
 }
-const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
-const NICK_RE = /^[\p{L}\p{N}_\-\.]{2,16}$/u;
 
-function spawnPoint(spread = 0) {
-  const c = Math.floor(WORLD_SIZE / 2);
-  const ox = Math.round((Math.random() * 2 - 1) * spread), oz = Math.round((Math.random() * 2 - 1) * spread);
-  for (const want of [[B.GRASS], [B.GRASS, B.SAND, B.DIRT, B.STONE]]) {
-    for (let r = 0; r < 60; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
-      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-      const x = c + ox + dx, z = c + oz + dz;
-      if (x < 2 || z < 2 || x >= WORLD_SIZE - 2 || z >= WORLD_SIZE - 2) continue;
-      let y = HEIGHT - 1;
-      while (y > 0 && getBlock(x, y, z) === B.AIR) y--;
-      const g = getBlock(x, y, z);
-      if (want.includes(g) && getBlock(x, y + 1, z) === B.AIR && getBlock(x, y + 2, z) === B.AIR)
-        return { x: x + 0.5, y: y + 1.01, z: z + 0.5 };
-    }
-  }
-  return { x: c + 0.5, y: HEIGHT - 2, z: c + 0.5 };
+function addInv(rec, id, n = 1) {
+  rec.inventory[id] = (rec.inventory[id] || 0) + n;
+  if (rec.inventory[id] <= 0) delete rec.inventory[id];
+}
+function giveKit(rec) {
+  if (rec.kit) return;
+  rec.kit = true;
+  for (const [id, n] of Object.entries(STARTER)) addInv(rec, id, n);
 }
 
 function publicState(rec) {
   return {
     nick: rec.nick, coins: rec.coins, admin: rec.admin, owner: !!rec.owner,
     creative: rec.creative, flight: rec.flight, inventory: rec.inventory,
+    dim: rec.dim || 'overworld',
   };
 }
 
@@ -112,20 +144,28 @@ app.get('/health', (req, res) => res.json({ ok: true, online: clients.size }));
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 
-const clients = new Map(); // ws -> {id, key, rec, pos}
+const clients = new Map();
 let nextId = 1;
 
 function send(ws, msg) { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }
-function broadcast(msg, except) {
+function broadcast(msg, except, dim) {
   const s = JSON.stringify(msg);
-  for (const ws of clients.keys()) if (ws !== except && ws.readyState === 1) ws.send(s);
+  for (const [ws, c] of clients) {
+    if (ws === except || ws.readyState !== 1) continue;
+    if (dim && c.dim !== dim) continue;
+    ws.send(s);
+  }
 }
 function sysChat(text, kind = 'sys') { broadcast({ t: 'chat', sys: true, kind, text }); }
 function findOnline(key) { for (const [ws, c] of clients) if (c.key === key) return [ws, c]; return null; }
+function othersIn(dim, except) {
+  return [...clients.values()].filter((o) => o !== except && o.dim === dim)
+    .map((o) => ({ id: o.id, nick: o.rec.nick, pos: o.pos, admin: o.rec.admin, owner: !!o.rec.owner, creative: o.rec.creative, dim: o.dim }));
+}
 
 function adminList() {
-  const online = [...clients.values()].map((c) => ({ id: c.id, ...publicState(c.rec), key: c.key, online: true }));
-  return online.sort((a, b) => a.nick.localeCompare(b.nick));
+  return [...clients.values()].map((c) => ({ id: c.id, ...publicState(c.rec), key: c.key, online: true, dim: c.dim }))
+    .sort((a, b) => a.nick.localeCompare(b.nick));
 }
 function pushAdminLists() {
   const list = adminList();
@@ -134,10 +174,123 @@ function pushAdminLists() {
 function pushState(key) {
   const f = findOnline(key);
   if (f) send(f[0], { t: 'state', player: publicState(f[1].rec) });
-  broadcast({ t: 'pinfo', id: f ? f[1].id : null, nick: players[key].nick, admin: players[key].admin, owner: !!players[key].owner, creative: players[key].creative });
+  const rec = players[key];
+  broadcast({ t: 'pinfo', id: f ? f[1].id : null, nick: rec.nick, admin: rec.admin, owner: !!rec.owner, creative: rec.creative, dim: rec.dim });
+}
+function pushInv(ws, rec) { send(ws, { t: 'inv', inventory: rec.inventory }); }
+
+function savePos(c) {
+  const p = { x: c.pos.x, y: c.pos.y, z: c.pos.z };
+  c.rec.pos = p;
+  c.rec.posByDim = c.rec.posByDim || {};
+  c.rec.posByDim[c.dim] = p;
+  c.rec.dim = c.dim;
 }
 
-// Выполнение админ-команды (проверка прав на сервере)
+function dimPayload(c) {
+  const w = W(c.dim);
+  return { t: 'dimension', dim: c.dim, seed: w.data.seed, edits: w.data.edits, pos: c.pos, spawn: spawnPoint(c.dim), players: othersIn(c.dim, c) };
+}
+
+function setPlayerDim(c, dim, pos, silent) {
+  if (!isDim(dim)) return { ok: false, error: 'Неизвестное измерение' };
+  const ws = [...clients].find(([, x]) => x === c)?.[0];
+  const old = c.dim;
+  if (old && old !== dim) {
+    savePos(c);
+    broadcast({ t: 'pleave', id: c.id }, ws, old);
+  }
+  c.dim = dim;
+  c.rec.dim = dim;
+  const prev = c.rec.posByDim && c.rec.posByDim[dim];
+  const p = pos || (prev && prev.y > 0 ? prev : spawnPoint(dim, dim === 'overworld' ? 2 : 0));
+  c.pos = { x: p.x, y: p.y, z: p.z, ry: c.pos?.ry || 0, rx: c.pos?.rx || 0 };
+  savePos(c);
+  scheduleSave();
+  if (ws) send(ws, dimPayload(c));
+  if (old !== dim) {
+    broadcast({ t: 'pjoin', id: c.id, nick: c.rec.nick, pos: c.pos, admin: c.rec.admin, owner: !!c.rec.owner, creative: c.rec.creative, dim }, ws, dim);
+    if (!silent) sysChat(`${c.rec.nick} отправился(ась) в измерение «${DIMS[dim].name}»`, 'info');
+    pushAdminLists();
+  }
+  return { ok: true };
+}
+
+// Построить рамку портала 4×5 (внутренность 2×3) в плоскости X у точки
+function buildPortalAt(w, x, z) {
+  x = Math.max(4, Math.min(WORLD_SIZE - 6, Math.floor(x)));
+  z = Math.max(4, Math.min(WORLD_SIZE - 6, Math.floor(z)));
+  let y = HEIGHT - 3;
+  while (y > 2 && !BLOCKS[w.getBlock(x, y, z)]?.solid) y--;
+  if (w.getBlock(x, y, z) === B.LAVA) { // платформа над лавой
+    y += 1;
+    for (let dx = -2; dx <= 3; dx++) for (let dz = -2; dz <= 2; dz++) w.setBlock(x + dx, y, z + dz, B.OBSIDIAN);
+  }
+  const y0 = y + 1;
+  // рамка в плоскости XY (ось x), внутренность x0..x0+1, y0..y0+2
+  const x0 = x, z0 = z;
+  const changed = [];
+  const put = (bx, by, bz, id) => { w.setBlock(bx, by, bz, id); changed.push({ x: bx, y: by, z: bz, id }); };
+  for (let i = -1; i <= 2; i++) for (let j = -1; j <= 3; j++) {
+    const edge = i === -1 || i === 2 || j === -1 || j === 3;
+    if (edge) put(x0 + i, y0 + j, z0, B.OBSIDIAN);
+    else put(x0 + i, y0 + j, z0, B.PORTAL);
+  }
+  // площадка перед порталом
+  for (let dx = -1; dx <= 2; dx++) for (let dz = 1; dz <= 2; dz++) {
+    if (!BLOCKS[w.getBlock(x0 + dx, y0 - 1, z0 + dz)]?.solid) put(x0 + dx, y0 - 1, z0 + dz, B.OBSIDIAN);
+    put(x0 + dx, y0, z0 + dz, B.AIR);
+    put(x0 + dx, y0 + 1, z0 + dz, B.AIR);
+  }
+  return { changes: changed, pos: { x: x0 + 1, y: y0, z: z0 + 1.5 } };
+}
+
+function lightFrame(w, frame, dim) {
+  const cells = portalCells(frame);
+  const changes = [];
+  for (const [x, y, z] of cells) { w.setBlock(x, y, z, B.PORTAL); changes.push({ x, y, z, id: B.PORTAL }); }
+  broadcast({ t: 'blocks', dim, list: changes }, null, dim);
+  return cells;
+}
+
+function extinguishBroken(w, dim, x, y, z) {
+  const changed = [];
+  for (let dx = -4; dx <= 4; dx++) for (let dy = -5; dy <= 5; dy++) for (let dz = -4; dz <= 4; dz++) {
+    const bx = x + dx, by = y + dy, bz = z + dz;
+    if (w.getBlock(bx, by, bz) !== B.PORTAL) continue;
+    const frame = findPortalFrame((i, j, k) => w.getBlock(i, j, k), bx, by, bz);
+    if (!frame) { w.setBlock(bx, by, bz, B.AIR); changed.push({ x: bx, y: by, z: bz, id: B.AIR }); }
+  }
+  if (changed.length) broadcast({ t: 'blocks', dim, list: changed }, null, dim);
+}
+
+function travelThrough(c, fromBlock, at) {
+  const dest = fromBlock === B.END_PORTAL
+    ? (c.dim === 'end' ? 'overworld' : 'end')
+    : (c.dim === 'nether' ? 'overworld' : 'nether');
+  if (dest === 'end') return setPlayerDim(c, 'end', spawnPoint('end'));
+  if (dest === 'overworld' && fromBlock === B.END_PORTAL) {
+    const prev = c.rec.posByDim?.overworld;
+    return setPlayerDim(c, 'overworld', prev && prev.y > 0 ? prev : spawnPoint('overworld'));
+  }
+  // Ад ↔ обычный мир, те же XZ
+  const w = W(dest);
+  const x = Math.max(4, Math.min(WORLD_SIZE - 5, Math.floor(at?.x ?? c.pos.x)));
+  const z = Math.max(4, Math.min(WORLD_SIZE - 5, Math.floor(at?.z ?? c.pos.z)));
+  // ищем уже существующий портал рядом
+  let found = null;
+  for (let r = 0; r < 16 && !found; r++) for (let dx = -r; dx <= r && !found; dx++) for (let dz = -r; dz <= r && !found; dz++) {
+    for (let y = 3; y < HEIGHT - 3; y++) if (w.getBlock(x + dx, y, z + dz) === B.PORTAL) { found = { x: x + dx + 0.5, y, z: z + dz + 1.5 }; break; }
+  }
+  if (!found) {
+    const built = buildPortalAt(w, x, z);
+    broadcast({ t: 'blocks', dim: dest, list: built.changes }, null, dest);
+    found = built.pos;
+  }
+  return setPlayerDim(c, dest, found);
+}
+
+// Выполнение админ-команды
 function adminAction(actorKey, action, targetName, value) {
   const actor = players[actorKey];
   if (!actor || !actor.admin) return { ok: false, error: 'У вас нет прав администратора' };
@@ -155,16 +308,14 @@ function adminAction(actorKey, action, targetName, value) {
       text = diff >= 0 ? `${actor.nick} выдал(а) ${diff} монет игроку ${target.nick}` : `${actor.nick} забрал(а) ${-diff} монет у игрока ${target.nick}`;
       break;
     }
-    case 'creative': {
+    case 'creative':
       target.creative = !!value;
       text = `${actor.nick} ${target.creative ? 'включил(а)' : 'выключил(а)'} креатив для ${target.nick}`;
       break;
-    }
-    case 'flight': {
+    case 'flight':
       target.flight = !!value;
       text = `${actor.nick} ${target.flight ? 'включил(а)' : 'выключил(а)'} полёт для ${target.nick}`;
       break;
-    }
     case 'admin': {
       const v = !!value;
       if (!v && target.owner) return { ok: false, error: 'Нельзя снять права администратора с владельца сервера' };
@@ -172,13 +323,32 @@ function adminAction(actorKey, action, targetName, value) {
       text = v ? `${actor.nick} выдал(а) права администратора игроку ${target.nick}` : `${actor.nick} снял(а) права администратора с игрока ${target.nick}`;
       break;
     }
+    case 'give': {
+      const id = parseItem(value);
+      if (!Number.isInteger(id) || (!ITEMS[id] && !BLOCKS[id]) || id === B.AIR) return { ok: false, error: 'Неизвестный предмет' };
+      addInv(target, id, 1);
+      text = `${actor.nick} выдал(а) «${itemName(id)}» игроку ${target.nick}`;
+      const f = findOnline(tKey);
+      if (f) pushInv(f[0], target);
+      break;
+    }
+    case 'dim': {
+      const dim = String(value || '').toLowerCase();
+      const map = { overworld: 'overworld', world: 'overworld', мир: 'overworld', nether: 'nether', ад: 'nether', hell: 'nether', end: 'end', энд: 'end' };
+      const d = map[dim];
+      if (!d) return { ok: false, error: 'Измерение: overworld / nether / end (мир, ад, энд)' };
+      const f = findOnline(tKey);
+      if (!f) return { ok: false, error: 'Игрок не в сети' };
+      setPlayerDim(f[1], d);
+      text = `${actor.nick} телепортировал(а) ${target.nick} в измерение «${DIMS[d].name}»`;
+      break;
+    }
     default: return { ok: false, error: 'Неизвестная команда' };
   }
   scheduleSave();
-  pushState(tKey);
+  if (action !== 'dim') pushState(tKey);
   sysChat(text, 'admin');
   pushAdminLists();
-  // если у цели забрали админку — закрыть ей панель
   const f = findOnline(tKey);
   if (f && action === 'admin' && !target.admin) send(f[0], { t: 'adminList', players: [] });
   return { ok: true, text };
@@ -190,9 +360,10 @@ function handleCommand(ws, c, text) {
   const reply = (t, kind = 'info') => send(ws, { t: 'chat', sys: true, kind, text: t });
   const res = (r) => { if (!r.ok) reply(r.error, 'error'); };
   const onOff = (s) => /^(on|1|вкл|да|true)$/i.test(s || '');
+  const parseDim = (s) => ({ overworld: 'overworld', world: 'overworld', мир: 'overworld', nether: 'nether', ад: 'nether', hell: 'nether', end: 'end', энд: 'end' }[String(s || '').toLowerCase()]);
   switch (cmd) {
     case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn' + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>' : ''));
+      reply('Команды: /login <пароль>, /list, /spawn' + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /dim [ник] мир|ад|энд' : ''));
       break;
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
@@ -202,22 +373,28 @@ function handleCommand(ws, c, text) {
       } else reply('Неверный пароль', 'error');
       break;
     case 'list':
-      reply('Онлайн: ' + [...clients.values()].map((x) => x.rec.nick).join(', '));
+      reply('Онлайн: ' + [...clients.values()].map((x) => `${x.rec.nick} (${DIMS[x.dim].short})`).join(', '));
       break;
     case 'spawn':
-      send(ws, { t: 'teleport', pos: spawnPoint(2) });
+      send(ws, { t: 'teleport', pos: spawnPoint(c.dim) });
       break;
     case 'coins': res(adminAction(c.key, 'coins', parts[1], parts[2])); break;
     case 'creative': case 'gm': res(adminAction(c.key, 'creative', parts[1], onOff(parts[2]))); break;
     case 'fly': res(adminAction(c.key, 'flight', parts[1], onOff(parts[2]))); break;
     case 'op': res(adminAction(c.key, 'admin', parts[1], true)); break;
     case 'deop': res(adminAction(c.key, 'admin', parts[1], false)); break;
+    case 'give': case 'выдать': res(adminAction(c.key, 'give', parts[1], parts.slice(2).join('_') || parts[2])); break;
+    case 'dim': case 'измерение': {
+      const a = parts[1], b = parts[2];
+      const d1 = parseDim(a), d2 = parseDim(b);
+      if (d1 && !b) res(adminAction(c.key, 'dim', c.rec.nick, d1));
+      else if (d2) res(adminAction(c.key, 'dim', a, d2));
+      else reply('Использование: /dim [ник] мир|ад|энд', 'error');
+      break;
+    }
     default: reply('Неизвестная команда. Напишите /help', 'error');
   }
 }
-
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-const isInt = (v) => Number.isInteger(v);
 
 wss.on('connection', (ws) => {
   let c = null;
@@ -243,24 +420,30 @@ wss.on('connection', (ws) => {
         return send(ws, { t: 'joinError', error: 'Этот ник уже занят другим игроком. Выберите другой.' });
       const first = !Object.values(players).some((p) => p.owner);
       if (!rec) {
-        rec = players[key] = { nick, coins: 0, admin: false, owner: false, creative: false, flight: false, inventory: {}, pos: null, created: Date.now() };
+        rec = players[key] = { nick, coins: 0, admin: false, owner: false, creative: false, flight: false, inventory: {}, pos: null, dim: 'overworld', posByDim: {}, created: Date.now() };
       }
+      rec.inventory = rec.inventory || {};
+      rec.posByDim = rec.posByDim || {};
+      rec.dim = isDim(rec.dim) ? rec.dim : 'overworld';
       rec.tokenHash = sha(token);
       if (first || pwOk) { rec.owner = true; rec.admin = true; }
       rec.lastSeen = Date.now();
+      giveKit(rec);
       scheduleSave();
-      const pos = rec.pos && rec.pos.y > 0 ? rec.pos : spawnPoint(4);
-      c = { id: nextId++, key, rec, pos: { x: pos.x, y: pos.y, z: pos.z, ry: 0, rx: 0 } };
+      const dim = rec.dim;
+      const pos = rec.posByDim[dim] && rec.posByDim[dim].y > 0 ? rec.posByDim[dim] : (rec.pos && rec.pos.y > 0 && dim === 'overworld' ? rec.pos : spawnPoint(dim));
+      c = { id: nextId++, key, rec, dim, pos: { x: pos.x, y: pos.y, z: pos.z, ry: 0, rx: 0 } };
       clients.set(ws, c);
-      const others = [...clients.values()].filter((o) => o !== c).map((o) => ({ id: o.id, nick: o.rec.nick, pos: o.pos, admin: o.rec.admin, owner: !!o.rec.owner, creative: o.rec.creative }));
-      send(ws, { t: 'welcome', id: c.id, seed: world.seed, edits: world.edits, player: publicState(rec), pos: c.pos, players: others, spawn: spawnPoint() });
-      broadcast({ t: 'pjoin', id: c.id, nick: rec.nick, pos: c.pos, admin: rec.admin, owner: !!rec.owner, creative: rec.creative }, ws);
+      const w = W(dim);
+      send(ws, { t: 'welcome', id: c.id, dim, seed: w.data.seed, edits: w.data.edits, player: publicState(rec), pos: c.pos, players: othersIn(dim, c), spawn: spawnPoint(dim) });
+      broadcast({ t: 'pjoin', id: c.id, nick: rec.nick, pos: c.pos, admin: rec.admin, owner: !!rec.owner, creative: rec.creative, dim }, ws, dim);
       sysChat(`${rec.nick} зашёл(ла) в игру`, 'join');
       if (first) send(ws, { t: 'chat', sys: true, kind: 'admin', text: 'Вы первый игрок — теперь вы владелец и администратор сервера! Нажмите P, чтобы открыть админ-панель.' });
       pushAdminLists();
       return;
     }
 
+    const w = W(c.dim);
     switch (m.t) {
       case 'pos': {
         const p = c.pos;
@@ -269,29 +452,35 @@ wss.on('connection', (ws) => {
         p.z = Math.max(-5, Math.min(WORLD_SIZE + 5, num(m.z)));
         p.ry = num(m.ry); p.rx = num(m.rx);
         p.moving = !!m.mv; p.fly = !!m.fl;
-        c.rec.pos = { x: p.x, y: p.y, z: p.z };
         c.dirty = true;
         break;
       }
       case 'break': {
         const { x, y, z } = m;
         if (![x, y, z].every(isInt)) return;
-        const id = getBlock(x, y, z);
+        const id = w.getBlock(x, y, z);
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
-        if (!near || id === B.AIR || def.liquid || (def.unbreakable && !c.rec.creative) || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) {
-          return send(ws, { t: 'block', x, y, z, id });
+        if (!near || id === B.AIR || def?.liquid || (def?.unbreakable && !c.rec.creative) || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) {
+          return send(ws, { t: 'block', dim: c.dim, x, y, z, id });
         }
-        // если рядом вода — дыра заполняется водой (простая имитация)
+        const tool = c.rec.creative ? (m.tool || 0) : (Number.isInteger(m.tool) && (c.rec.inventory[m.tool] > 0) ? m.tool : 0);
         let nb = B.AIR;
-        if (y <= 20) for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) if (getBlock(x + dx, y + dy, z + dz) === B.WATER) nb = B.WATER;
-        setBlock(x, y, z, nb);
-        broadcast({ t: 'block', x, y, z, id: nb });
+        if (id !== B.LAVA && y <= 20) for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
+          const n = w.getBlock(x + dx, y + dy, z + dz);
+          if (n === B.WATER) nb = B.WATER;
+          if (n === B.LAVA) nb = B.LAVA;
+        }
+        w.setBlock(x, y, z, nb);
+        broadcast({ t: 'block', dim: c.dim, x, y, z, id: nb }, null, c.dim);
+        if (id === B.OBSIDIAN || id === B.PORTAL) extinguishBroken(w, c.dim, x, y, z);
         if (!c.rec.creative) {
-          const drop = def.drop ?? id;
-          if (id !== B.BEDROCK) {
-            c.rec.inventory[drop] = (c.rec.inventory[drop] || 0) + 1;
-            send(ws, { t: 'inv', inventory: c.rec.inventory });
+          let drop = dropFor(id, tool, false);
+          if (id === B.GRAVEL && drop === B.GRAVEL && Math.random() < 0.15) drop = I.FLINT;
+          if (drop) {
+            addInv(c.rec, drop, 1);
+            pushInv(ws, c.rec);
+            scheduleSave();
           }
         }
         break;
@@ -299,18 +488,51 @@ wss.on('connection', (ws) => {
       case 'place': {
         const { x, y, z, id } = m;
         if (![x, y, z, id].every(isInt)) return;
-        const cur = getBlock(x, y, z);
+        const cur = w.getBlock(x, y, z);
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
         const inside = x >= 0 && z >= 0 && x < WORLD_SIZE && z < WORLD_SIZE && y >= 0 && y < HEIGHT;
-        if (!inside || !near || !PLACEABLE.includes(id) || (cur !== B.AIR && cur !== B.WATER)) return send(ws, { t: 'block', x, y, z, id: cur });
+        if (!inside || !near || !PLACEABLE.includes(id) || (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL)) return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur });
         if (!c.rec.creative) {
-          if (!(c.rec.inventory[id] > 0)) { send(ws, { t: 'inv', inventory: c.rec.inventory }); return send(ws, { t: 'block', x, y, z, id: cur }); }
-          c.rec.inventory[id]--;
-          if (c.rec.inventory[id] <= 0) delete c.rec.inventory[id];
-          send(ws, { t: 'inv', inventory: c.rec.inventory });
+          if (!(c.rec.inventory[id] > 0)) { pushInv(ws, c.rec); return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur }); }
+          addInv(c.rec, id, -1);
+          pushInv(ws, c.rec);
         }
-        setBlock(x, y, z, id);
-        broadcast({ t: 'block', x, y, z, id });
+        w.setBlock(x, y, z, id);
+        broadcast({ t: 'block', dim: c.dim, x, y, z, id }, null, c.dim);
+        break;
+      }
+      case 'use': {
+        const { x, y, z } = m;
+        if (![x, y, z].every(isInt)) return;
+        const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
+        if (!near) return;
+        const id = w.getBlock(x, y, z);
+        const item = c.rec.creative ? (m.item || 0) : (Number.isInteger(m.item) && (c.rec.inventory[m.item] > 0 || m.item === 0) ? m.item : 0);
+        if (id === B.END_PORTAL || id === B.PORTAL) { travelThrough(c, id, { x, z }); return; }
+        const canLight = c.rec.creative || item === I.FLINT_STEEL || item === 0;
+        if (canLight) {
+          const frame = findPortalFrame((i, j, k) => w.getBlock(i, j, k), x, y, z);
+          if (frame) {
+            lightFrame(w, frame, c.dim);
+            send(ws, { t: 'chat', sys: true, kind: 'info', text: 'Портал в Ад зажжён!' });
+          }
+        }
+        break;
+      }
+      case 'enterPortal': {
+        const bx = Math.floor(c.pos.x), by = Math.floor(c.pos.y), bz = Math.floor(c.pos.z);
+        const ids = [w.getBlock(bx, by, bz), w.getBlock(bx, by + 1, bz)];
+        const p = ids.find((id) => id === B.PORTAL || id === B.END_PORTAL);
+        if (p) travelThrough(c, p, c.pos);
+        break;
+      }
+      case 'craft': {
+        const recipe = RECIPES.find((r) => r.id === m.recipe);
+        if (!recipe) return send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Неизвестный рецепт' });
+        if (!applyCraft(c.rec.inventory, recipe, c.rec.creative)) return send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Не хватает материалов' });
+        pushInv(ws, c.rec);
+        scheduleSave();
+        send(ws, { t: 'chat', sys: true, kind: 'info', text: 'Скрафчено: ' + recipe.name });
         break;
       }
       case 'chat': {
@@ -335,23 +557,26 @@ wss.on('connection', (ws) => {
   });
   ws.on('close', () => {
     if (!c) return;
+    savePos(c);
     clients.delete(ws);
     c.rec.lastSeen = Date.now();
     scheduleSave();
-    broadcast({ t: 'pleave', id: c.id });
+    broadcast({ t: 'pleave', id: c.id }, null, c.dim);
     sysChat(`${c.rec.nick} вышел(ла) из игры`, 'join');
     pushAdminLists();
   });
 });
 
-// рассылка позиций 15 раз в секунду
 setInterval(() => {
-  const list = [];
-  for (const c of clients.values()) if (c.dirty) { c.dirty = false; const p = c.pos; list.push([c.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), +p.rx.toFixed(2), p.moving ? 1 : 0, p.fly ? 1 : 0]); }
-  if (list.length) broadcast({ t: 'pos', list });
+  const byDim = {};
+  for (const c of clients.values()) if (c.dirty) {
+    c.dirty = false;
+    const p = c.pos;
+    (byDim[c.dim] ||= []).push([c.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), +p.rx.toFixed(2), p.moving ? 1 : 0, p.fly ? 1 : 0]);
+  }
+  for (const [dim, list] of Object.entries(byDim)) broadcast({ t: 'pos', dim, list }, null, dim);
 }, 66);
 
-// keepalive
 setInterval(() => { for (const ws of wss.clients) { if (ws.isAlive === false) { ws.terminate(); continue; } ws.isAlive = false; ws.ping(); } }, 30000);
 wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => (ws.isAlive = true)); });
 

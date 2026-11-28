@@ -1,5 +1,5 @@
 // Процедурные пиксельные текстуры (рисуются на canvas, без сторонних ассетов)
-export const TILE = 16, COLS = 8, ROWS = 4;
+export const TILE = 16, COLS = 8, ROWS = 8;
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 function rgb(r, g, b, a = 255) { return [r, g, b, a]; }
@@ -50,6 +50,32 @@ T[15] = paint((x, y, r) => jitter(rgb(230, 230, 230), r, (x + y) % 3 === 0 ? 30 
 // 16 золото
 T[16] = paint((x, y, r) => { if (x === 0 || y === 0) return rgb(255, 250, 160); if (x === 15 || y === 15) return rgb(200, 150, 20); return jitter((x + y) % 7 === 0 ? rgb(255, 245, 120) : rgb(245, 210, 50), r, 18); }, 18);
 
+
+// 17 уголь
+T[17] = paint((x, y, r) => { const base = T[3][y * 16 + x]; if (r() < 0.18) return jitter(rgb(20, 20, 20), r, 15); return base; }, 20);
+// 18 железо
+T[18] = paint((x, y, r) => { const base = T[3][y * 16 + x]; if (r() < 0.16) return jitter(rgb(216, 175, 147), r, 20); return base; }, 21);
+// 19 алмазы
+T[19] = paint((x, y, r) => { const base = T[3][y * 16 + x]; if (r() < 0.14) return jitter(rgb(80, 230, 230), r, 25); return base; }, 22);
+// 20 адский камень
+T[20] = paint((x, y, r) => { const v = r(); return v < 0.15 ? jitter(rgb(60, 20, 20), r, 15) : jitter(rgb(110, 40, 32), r, 28); }, 23);
+// 21 песок душ
+T[21] = paint((x, y, r) => jitter(r() < 0.15 ? rgb(40, 28, 22) : rgb(72, 55, 43), r, 18), 24);
+// 22 светокамень
+T[22] = paint((x, y, r) => { if (x === 0 || y === 0) return rgb(255, 240, 160); return jitter((x + y) % 5 === 0 ? rgb(255, 230, 100) : rgb(230, 180, 50), r, 30); }, 25);
+// 23 лава
+T[23] = paint((x, y, r) => { const w = Math.sin((x * 0.9 + y * 0.4) ) * 20; return [clamp(220 + w), clamp(80 + w * 0.5), clamp(16), 230]; }, 26);
+// 24 адский кирпич
+T[24] = paint((x, y, r) => { const row = Math.floor(y / 4); const off = row % 2 ? 4 : 0; if (y % 4 === 3 || (x + off) % 8 === 7) return jitter(rgb(50, 20, 20), r, 10); return jitter(rgb(80, 28, 28), r, 20); }, 27);
+// 25 эндерняк
+T[25] = paint((x, y, r) => { const v = r(); return v < 0.2 ? rgb(200, 200, 150) : jitter(rgb(220, 220, 160), r, 22); }, 28);
+// 26 обсидиан
+T[26] = paint((x, y, r) => { const v = r(); return v < 0.25 ? rgb(8, 0, 20) : v < 0.5 ? rgb(40, 10, 70) : jitter(rgb(20, 5, 40), r, 20); }, 29);
+// 27 портал в Ад
+T[27] = paint((x, y, r) => { const w = Math.sin(x * 0.8 + y * 0.5) * 40; return [clamp(90 + w), 0, clamp(160 + w), 200]; }, 30);
+// 28 портал в Энд
+T[28] = paint((x, y, r) => { if (r() < 0.08) return rgb(200, 220, 255, 255); return rgb(10, 8, 25, 220); }, 31);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
@@ -99,4 +125,64 @@ export function crackTextures() {
     out.push(c);
   }
   return out;
+}
+
+
+import { I, ITEMS, isTool } from './items.js';
+
+const MAT = {
+  wood: [154, 110, 62], stone: [140, 140, 140], iron: [216, 216, 216], diamond: [50, 230, 220],
+  stick: [90, 62, 32], dark: [40, 28, 14],
+};
+function px(ctx, x, y, c) { ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x, y, 1, 1); }
+function handle(ctx, x0, y0, x1, y1, c) {
+  let x = x0, y = y0;
+  while (true) { px(ctx, x, y, c); px(ctx, x + 1, y, MAT.dark); if (x === x1 && y === y1) break; x += Math.sign(x1 - x); y += Math.sign(y1 - y); }
+}
+function headP(ctx, c) { // кирка
+  for (const [x, y] of [[7, 2], [8, 2], [9, 2], [10, 3], [11, 4], [12, 5], [6, 3], [5, 4], [4, 5], [8, 3], [9, 3], [10, 4]]) px(ctx, x, y, c);
+}
+function headA(ctx, c) { // топор
+  for (const [x, y] of [[8, 2], [9, 2], [10, 2], [11, 3], [11, 4], [10, 5], [9, 5], [8, 4], [9, 3], [10, 3], [10, 4]]) px(ctx, x, y, c);
+}
+function headS(ctx, c) { // лопата
+  for (const [x, y] of [[8, 2], [9, 2], [10, 2], [8, 3], [9, 3], [10, 3], [9, 4]]) px(ctx, x, y, c);
+}
+function headW(ctx, c) { // меч — клинок от рукояти вверх-вправо
+  for (let i = 0; i < 9; i++) { px(ctx, 6 + i, 11 - i, c); px(ctx, 7 + i, 11 - i, c); }
+  for (const [x, y] of [[5, 10], [6, 10], [7, 10], [5, 11], [4, 11], [8, 11]]) px(ctx, x, y, MAT.stick);
+}
+
+export function toolIcon(id) {
+  const c = document.createElement('canvas'); c.width = 48; c.height = 48;
+  const src = document.createElement('canvas'); src.width = src.height = 16;
+  const ctx = src.getContext('2d');
+  const it = ITEMS[id];
+  if (!it) return c;
+  if (id === I.STICK) { handle(ctx, 4, 13, 11, 4, MAT.stick); }
+  else if (id === I.FLINT) { for (const [x, y] of [[6, 5], [7, 5], [8, 6], [5, 6], [6, 6], [7, 7], [6, 8], [8, 8]]) px(ctx, x, y, [90, 90, 95]); }
+  else if (id === I.FLINT_STEEL) {
+    handle(ctx, 3, 12, 8, 6, MAT.iron);
+    for (const [x, y] of [[8, 4], [9, 4], [10, 5], [9, 6], [8, 7], [10, 7]]) px(ctx, x, y, [70, 70, 80]);
+  } else if (id === I.COAL) {
+    for (let y = 5; y < 12; y++) for (let x = 5; x < 12; x++) if ((x + y) % 3) px(ctx, x, y, [30, 30, 30]);
+  } else if (id === I.IRON_INGOT) {
+    for (let y = 6; y < 11; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, MAT.iron);
+  } else if (id === I.DIAMOND) {
+    for (const [x, y] of [[8, 3], [7, 4], [8, 4], [9, 4], [6, 5], [7, 5], [8, 5], [9, 5], [10, 5], [7, 6], [8, 6], [9, 6], [8, 7]]) px(ctx, x, y, MAT.diamond);
+  } else if (it.tool) {
+    const m = MAT[it.tier] || MAT.wood;
+    handle(ctx, 3, 14, 9, 6, MAT.stick);
+    if (it.tool === 'pickaxe') headP(ctx, m);
+    else if (it.tool === 'axe') headA(ctx, m);
+    else if (it.tool === 'shovel') headS(ctx, m);
+    else if (it.tool === 'sword') headW(ctx, m);
+  }
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(src, 0, 0, 48, 48);
+  return c;
+}
+
+export function itemIcon(atlas, id) {
+  if (ITEMS[id]) return toolIcon(id);
+  return null;
 }

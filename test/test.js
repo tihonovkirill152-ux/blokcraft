@@ -4,7 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import WebSocket from 'ws';
-import { createGenerator, B } from '../public/js/worldgen.js';
+import { createGenerator, B, findPortalFrame, portalCells } from '../public/js/worldgen.js';
+import { I, dropFor, canHarvest, breakMultiplier, applyCraft, RECIPES, STARTER } from '../public/js/items.js';
 
 const PORT = 3100 + Math.floor(Math.random() * 500);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-test-'));
@@ -33,6 +34,7 @@ class Client {
         if (m.t === 'joinError') res(m);
         if (m.t === 'state') this.state = m.player;
         if (m.t === 'inv') this.state.inventory = m.inventory;
+        if (m.t === 'dimension') this.dim = m.dim;
         this.waiters = this.waiters.filter((w) => { if (w.f(m)) { w.res(m); return false; } return true; });
       });
       this.ws.on('error', rej);
@@ -76,14 +78,15 @@ const x = 96, z = 96, h = gen.heightAt(x, z);
 A.send({ t: 'pos', x: x + 0.5, y: h + 1, z: z + 2.5, ry: 0, rx: 0 });
 B2.send({ t: 'pos', x: x + 2.5, y: h + 1, z: z + 0.5, ry: 0, rx: 0 });
 await sleep(100);
+const invBefore = { ...A.state.inventory };
 let got = B2.wait((m) => m.t === 'block' && m.x === x && m.y === h && m.z === z);
 A.send({ t: 'break', x, y: h, z });
 const bm = await got;
 check('ломание блока A разослано B', bm && (bm.id === B.AIR || bm.id === B.WATER));
 await sleep(100);
-const invKeys = Object.keys(A.state.inventory);
-check('в выживании блок попал в инвентарь A', invKeys.length === 1 && A.state.inventory[invKeys[0]] === 1);
-const dropId = Number(invKeys[0]);
+const added = Object.keys(A.state.inventory).map(Number).filter((k) => (A.state.inventory[k] || 0) > (invBefore[k] || 0));
+check('в выживании блок попал в инвентарь A', added.length === 1 && A.state.inventory[added[0]] === (invBefore[added[0]] || 0) + 1);
+const dropId = added[0];
 got = B2.wait((m) => m.t === 'block' && m.x === x && m.y === h && m.z === z && m.id === dropId);
 A.send({ t: 'place', x, y: h, z, id: dropId });
 check('установка блока A разослана B', !!(await got));
@@ -171,6 +174,93 @@ const chatMsg = B2.wait((m) => m.t === 'chat' && m.from === 'Кирилл');
 A.send({ t: 'chat', text: 'Привет!' });
 check('чат доставляется', (await chatMsg)?.text === 'Привет!');
 
+console.log('Инструменты и крафт');
+A.send({ t: 'admin', action: 'creative', target: 'Кирилл', value: false });
+await A.wait((m) => m.t === 'state' && m.player.creative === false);
+check('стартовый набор: деревянная кирка', (A.state.inventory[I.WOOD_PICK] || 0) >= 1);
+check('камень рукой не дропается', dropFor(B.STONE, 0, false) == null && !canHarvest(0, B.STONE, false));
+check('камень деревянной киркой даёт булыжник', dropFor(B.STONE, I.WOOD_PICK, false) === B.COBBLE);
+check('алмазная руда деревянной киркой не добывается', !canHarvest(I.WOOD_PICK, B.DIAMOND_ORE, false));
+check('алмазная руда железной киркой даёт алмаз', dropFor(B.DIAMOND_ORE, I.IRON_PICK, false) === I.DIAMOND);
+check('алмазная кирка быстрее руки', breakMultiplier(I.DIA_PICK, B.STONE) > breakMultiplier(0, B.STONE));
+const planks0 = A.state.inventory[B.PLANKS] || 0, sticks0 = A.state.inventory[I.STICK] || 0;
+A.send({ t: 'craft', recipe: 'sticks' });
+await A.wait((m) => m.t === 'inv');
+check('крафт палок из досок', (A.state.inventory[I.STICK] || 0) === sticks0 + 4 && (A.state.inventory[B.PLANKS] || 0) === planks0 - 2);
+const cob0 = A.state.inventory[B.COBBLE] || 0;
+let stoneY = null;
+{ const ch = gen.generateChunk(Math.floor(x / 16), Math.floor(z / 16)); const lx = x & 15, lz = z & 15;
+  for (let y = h - 4; y > 2; y--) if (ch[lx + lz * 16 + y * 256] === B.STONE) { stoneY = y; break; } }
+A.send({ t: 'pos', x: x + 0.5, y: stoneY + 1, z: z + 0.5, ry: 0, rx: 0 });
+await sleep(80);
+A.send({ t: 'break', x, y: stoneY, z }); // без кирки
+await sleep(120);
+check('камень без кирки не даёт булыжник', (A.state.inventory[B.COBBLE] || 0) === cob0);
+const sy2 = stoneY - 1;
+A.send({ t: 'break', x, y: sy2, z, tool: I.WOOD_PICK });
+await A.wait((m) => m.t === 'inv', 1500);
+check('камень киркой даёт булыжник', (A.state.inventory[B.COBBLE] || 0) >= cob0 + 1);
+const g0 = B2.state.inventory[I.DIA_PICK] || 0;
+const gv = B2.wait((m) => m.t === 'inv');
+A.send({ t: 'chat', text: '/give Гость diamond_pick' });
+await gv;
+check('админ /give выдаёт инструмент', (B2.state.inventory[I.DIA_PICK] || 0) === g0 + 1);
+B2.send({ t: 'chat', text: '/give Кирилл stick' });
+await sleep(200);
+check('не-админ /give отклоняется', (A.state.inventory[I.STICK] || 0) === sticks0 + 4);
+
+console.log('Измерения');
+const dimA = A.wait((m) => m.t === 'dimension' && m.dim === 'nether');
+const leaveB = B2.wait((m) => m.t === 'pleave' && m.id === wa.id);
+A.send({ t: 'chat', text: '/dim ад' });
+const dm = await dimA;
+check('админ /dim отправляет в Ад', dm && dm.dim === 'nether' && dm.seed !== wa.seed);
+check('второй игрок в обычном мире видит уход', !!(await leaveB));
+check('в приветствии Ада есть правки/seed', dm.edits != null && typeof dm.seed === 'number');
+// блок в Аду не должен прийти B, который в обычном мире
+const netherGen = createGenerator(dm.seed, 'nether');
+const nh = netherGen.heightAt(96, 96);
+A.send({ t: 'pos', x: 96.5, y: nh + 2, z: 96.5, ry: 0, rx: 0 });
+await sleep(80);
+const leak = B2.wait((m) => m.t === 'block' && m.x === 96 && m.y === nh + 3 && m.z === 96, 400);
+A.send({ t: 'place', x: 96, y: nh + 3, z: 96, id: B.NETHERRACK }); // A в креативе с этого момента? нет — но нetherrack может не быть в инвентаре
+await sleep(100);
+// включим креатив, поставим, проверим отсутствие утечки и наличие у самого A
+A.send({ t: 'admin', action: 'creative', target: 'Кирилл', value: true });
+await A.wait((m) => m.t === 'state' && m.player.creative);
+const selfBlock = A.wait((m) => m.t === 'block' && m.x === 96 && m.y === nh + 4 && m.z === 96 && m.id === B.GLOWSTONE);
+A.send({ t: 'place', x: 96, y: nh + 4, z: 96, id: B.GLOWSTONE });
+check('постановка в Аду применяется', !!(await selfBlock));
+const leaked = await leak;
+check('правка в Аду не приходит игроку в обычном мире', !leaked);
+B2.send({ t: 'chat', text: '/dim nether' });
+await sleep(200);
+check('не-админ /dim отклоняется', !B2.dim);
+const dimB = B2.wait((m) => m.t === 'dimension' && m.dim === 'nether');
+const joinA = A.wait((m) => m.t === 'pjoin' && m.nick === 'Гость');
+A.send({ t: 'admin', action: 'dim', target: 'Гость', value: 'nether' });
+check('админ телепортирует другого в Ад', (await dimB)?.dim === 'nether');
+check('в Аду игроки видят друг друга', !!(await joinA));
+// обратно и в Энд
+const back = A.wait((m) => m.t === 'dimension' && m.dim === 'overworld');
+A.send({ t: 'chat', text: '/dim мир' });
+check('возврат в обычный мир', (await back)?.dim === 'overworld');
+const toEnd = A.wait((m) => m.t === 'dimension' && m.dim === 'end');
+A.send({ t: 'chat', text: '/dim энд' });
+check('телепорт в Энд', (await toEnd)?.dim === 'end');
+A.send({ t: 'chat', text: '/dim мир' });
+await A.wait((m) => m.t === 'dimension' && m.dim === 'overworld');
+A.send({ t: 'admin', action: 'creative', target: 'Кирилл', value: true });
+await A.wait((m) => m.t === 'state' && m.player.creative);
+// рамка портала
+{
+  const map = {};
+  const get = (x, y, z) => map[x+','+y+','+z] ?? B.AIR;
+  for (let i = -1; i <= 2; i++) for (let j = -1; j <= 3; j++) if (i === -1 || i === 2 || j === -1 || j === 3) map[(10+i)+','+(10+j)+',20'] = B.OBSIDIAN;
+  const fr = findPortalFrame(get, 10, 10, 20);
+  check('рамка портала 4×5 распознаётся', !!fr && fr.w === 2 && fr.h === 3 && portalCells(fr).length === 6);
+}
+
 console.log('Защита ника и вход по паролю');
 await B2.close();
 await sleep(100);
@@ -201,6 +291,8 @@ const w2 = await A2.connect();
 check('после перезапуска данные игрока на месте', w2.player.coins === 50 && w2.player.owner && w2.player.creative);
 check('после перезапуска правки мира на месте', w2.edits[`${x},${h + 1},${z}`] === B.GOLD);
 check('тот же seed мира', w2.seed === wa.seed);
+const netherFile = JSON.parse(fs.readFileSync(path.join(DATA, 'world-nether.json'), 'utf8'));
+check('мир Ада сохранился отдельно', netherFile.edits['96,' + (nh + 4) + ',96'] === B.GLOWSTONE);
 await A2.close();
 await stopServer();
 

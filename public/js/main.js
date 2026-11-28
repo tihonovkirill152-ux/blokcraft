@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE } from './worldgen.js';
-import { makeAtlas, blockIcon, crackTextures, COLS, ROWS } from './textures.js';
+import { makeAtlas, blockIcon, crackTextures, COLS, ROWS, toolIcon } from './textures.js';
+import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool } from './items.js';
 
 const $ = (id) => document.getElementById(id);
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -12,7 +13,8 @@ const chunks = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
 const meshes = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
 const dirty = new Set();
 const remotes = new Map();
-const hotbar = [B.GRASS, B.DIRT, B.STONE, B.COBBLE, B.PLANKS, B.LOG, B.GLASS, B.BRICK, B.SAND];
+const hotbar = [I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD, I.FLINT_STEEL, B.PLANKS, B.COBBLE, B.DIRT, B.STONE];
+let currentDim = 'overworld'; let portalTimer = 0;
 let sel = 0;
 let inventory = {};
 const keys = {};
@@ -53,6 +55,7 @@ const matWater = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, t
   clouds.material.side = THREE.DoubleSide;
   scene.add(clouds);
   scene.userData.clouds = tex;
+  scene.userData.cloudMesh = clouds;
 }
 
 // ======================= Мир =======================
@@ -107,8 +110,8 @@ function buildChunk(cx, cz) {
     if (id === B.AIR) continue;
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
-    const water = id === B.WATER;
-    const waterTop = water && getBlock(x, y + 1, z) !== B.WATER;
+    const water = id === B.WATER || id === B.LAVA || id === B.PORTAL || id === B.END_PORTAL;
+    const waterTop = (id === B.WATER && getBlock(x, y + 1, z) !== B.WATER) || (id === B.LAVA && getBlock(x, y + 1, z) !== B.LAVA);
     for (const f of FACES) {
       const [dx, dy, dz] = f.dir;
       const n = getBlock(x + dx, y + dy, z + dz);
@@ -138,7 +141,7 @@ function buildChunk(cx, cz) {
           ao = a && b ? 0 : 3 - (a + b + cc);
         }
         aos.push(ao);
-        const l = f.shade * AO[ao];
+        const l = f.shade * AO[ao] * (def.emit ? 1.55 : 1);
         T.col.push(l, l, l);
       }
       if (aos[0] + aos[3] > aos[1] + aos[2]) T.idx.push(base, base + 1, base + 3, base, base + 3, base + 2);
@@ -222,7 +225,8 @@ function physics(dt) {
   if (fwd <= 0) P.sprint = false;
   if (keys.ControlLeft && fwd > 0) P.sprint = true;
   const feet = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.4), Math.floor(P.pos.z));
-  P.inWater = feet === B.WATER || getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 1.2), Math.floor(P.pos.z)) === B.WATER;
+  const eyes = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 1.2), Math.floor(P.pos.z));
+  P.inWater = feet === B.WATER || feet === B.LAVA || eyes === B.WATER || eyes === B.LAVA;
   let speed = P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317;
   if (P.inWater && !P.flying) speed *= 0.55;
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
@@ -279,7 +283,7 @@ function raycast(maxDist) {
   let n = [0, 0, 0], t = 0;
   while (t <= maxDist) {
     const id = getBlock(x, y, z);
-    if (id !== B.AIR && id !== B.WATER && y >= 0) return { x, y, z, n, id };
+    if (id !== B.AIR && id !== B.WATER && id !== B.LAVA && y >= 0) return { x, y, z, n, id };
     if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; n = [-sx, 0, 0]; }
     else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; n = [0, -sy, 0]; }
     else { z += sz; t = tmz; tmz += tdz; n = [0, 0, -sz]; }
@@ -297,26 +301,45 @@ crackMesh.visible = false; scene.add(crackMesh);
 const hand = new THREE.Mesh(blockGeometry(B.GRASS), new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5, depthTest: false }));
 hand.renderOrder = 10; hand.scale.setScalar(0.4); hand.position.set(0.55, -0.5, -0.9); hand.rotation.set(0, Math.PI / 4, 0);
 camera.add(hand);
+const handItem = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.45), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, side: THREE.DoubleSide }));
+handItem.position.set(0.42, -0.32, -0.7); handItem.rotation.set(0.25, -0.7, -0.5); handItem.renderOrder = 10; handItem.visible = false;
+camera.add(handItem);
 let swing = 0;
-function updateHand() { hand.geometry.dispose(); hand.geometry = blockGeometry(hotbar[sel]); }
+function updateHand() {
+  const id = hotbar[sel];
+  if (ITEMS[id] || !BLOCKS[id]?.tex) {
+    hand.visible = false; handItem.visible = true;
+    if (handItem.material.map) handItem.material.map.dispose();
+    const t = new THREE.CanvasTexture(iconSrc(id)); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+    handItem.material.map = t; handItem.material.needsUpdate = true;
+  } else {
+    hand.visible = true; handItem.visible = false;
+    hand.geometry.dispose(); hand.geometry = blockGeometry(id);
+  }
+}
 
 // ======================= Ломание/установка =======================
 let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, placeCooldown = 0;
-function breakTime(id) { return creative() ? 0 : Math.max(0.05, BLOCKS[id].hardness * 1.5); }
+function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(hotbar[sel], id)); }
 
 function doBreak(t) {
   if (BLOCKS[t.id].unbreakable && !creative()) return;
   setBlockLocal(t.x, t.y, t.z, B.AIR);
-  send({ t: 'break', x: t.x, y: t.y, z: t.z });
+  send({ t: 'break', x: t.x, y: t.y, z: t.z, tool: hotbar[sel] });
   swing = 1;
 }
 function doPlace(t) {
   const id = hotbar[sel];
+  if (ITEMS[id] || !PLACEABLE.includes(id) || t.id === B.PORTAL || t.id === B.END_PORTAL) {
+    send({ t: 'use', x: t.x, y: t.y, z: t.z, item: id });
+    swing = 1;
+    return;
+  }
   const x = t.x + t.n[0], y = t.y + t.n[1], z = t.z + t.n[2];
   if (y < 0 || y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return;
   const cur = getBlock(x, y, z);
-  if (cur !== B.AIR && cur !== B.WATER) return;
-  if (!creative() && !(inventory[id] > 0)) { toast('Нет блоков «' + BLOCKS[id].name + '» — добудьте их!', true); return; }
+  if (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL) return;
+  if (!creative() && !(inventory[id] > 0)) { toast('Нет блоков «' + itemName(id) + '» — добудьте их!', true); return; }
   // не ставим блок в себя
   const p = P.pos;
   if (x + 1 > p.x - PW && x < p.x + PW && z + 1 > p.z - PW && z < p.z + PW && y + 1 > p.y && y < p.y + PH) return;
@@ -441,7 +464,9 @@ function updateRemotes(dt) {
 // ======================= HUD =======================
 const icons = {};
 for (const id of PLACEABLE) icons[id] = blockIcon(atlasCanvas, BLOCKS[id]);
-function iconFor(id) { const c = document.createElement('canvas'); c.width = c.height = 48; c.getContext('2d').drawImage(icons[id], 0, 0); return c; }
+for (const id of Object.keys(ITEMS).map(Number)) icons[id] = toolIcon(id);
+function iconSrc(id) { return icons[id] || (BLOCKS[id]?.tex ? (icons[id] = blockIcon(atlasCanvas, BLOCKS[id])) : (icons[id] = toolIcon(id))); }
+function iconFor(id) { const c = document.createElement('canvas'); c.width = c.height = 48; const src = iconSrc(id); if (src) c.getContext('2d').drawImage(src, 0, 0); return c; }
 function renderHotbar() {
   const hb = $('hotbar'); hb.innerHTML = '';
   hotbar.forEach((id, i) => {
@@ -457,20 +482,35 @@ function renderHotbar() {
 let nameTimer = 0;
 function select(i) {
   sel = (i + 9) % 9; renderHotbar(); updateHand();
-  const bn = $('blockName'); bn.textContent = BLOCKS[hotbar[sel]].name; bn.style.opacity = 1;
+  const bn = $('blockName'); bn.textContent = itemName(hotbar[sel]); bn.style.opacity = 1;
   clearTimeout(nameTimer); nameTimer = setTimeout(() => (bn.style.opacity = 0), 1500);
 }
 function renderInventory() {
   const g = $('invGrid'); g.innerHTML = '';
-  for (const id of PLACEABLE) {
-    const d = document.createElement('div');
+  const list = [...PLACEABLE, ...Object.keys(ITEMS).map(Number)];
+  for (const id of list) {
     const cnt = inventory[id] || 0;
-    d.className = 'slot' + (!creative() && !cnt ? ' empty' : '');
-    d.title = BLOCKS[id].name;
+    if (!creative() && !cnt) continue;
+    const d = document.createElement('div');
+    d.className = 'slot';
+    d.title = itemName(id);
     d.appendChild(iconFor(id));
     d.insertAdjacentHTML('beforeend', `<span class="cnt">${creative() ? '∞' : cnt}</span>`);
-    d.onclick = () => { hotbar[sel] = id; renderHotbar(); updateHand(); toast(`Слот ${sel + 1}: ${BLOCKS[id].name}`); };
+    d.onclick = () => { hotbar[sel] = id; renderHotbar(); updateHand(); toast(`Слот ${sel + 1}: ${itemName(id)}`); };
     g.appendChild(d);
+  }
+  const cl = $('craftList');
+  if (cl) {
+    cl.innerHTML = '';
+    for (const r of RECIPES) {
+      const ok = canCraft(inventory, r, creative());
+      const row = document.createElement('div'); row.className = 'crecipe';
+      const need = Object.entries(r.in).map(([id, n]) => `${itemName(+id)} ×${n}`).join(', ');
+      row.innerHTML = `<div><b>${r.name}</b><div class="need">${need}</div></div>`;
+      const btn = document.createElement('button'); btn.className = 'mc-btn'; btn.textContent = 'Скрафтить'; btn.disabled = !ok;
+      btn.onclick = () => send({ t: 'craft', recipe: r.id });
+      row.appendChild(btn); cl.appendChild(row);
+    }
   }
 }
 function renderStatus() {
@@ -478,6 +518,7 @@ function renderStatus() {
   $('coinVal').textContent = me.coins.toLocaleString('ru-RU');
   $('modeChip').textContent = me.creative ? 'Режим: Креатив' : 'Режим: Выживание';
   $('flyChip').textContent = 'Полёт: ' + (me.flight ? (P.flying ? 'летите' : 'разрешён') : 'выкл');
+  if ($('dimChip')) $('dimChip').textContent = 'Мир: ' + (DIMS[currentDim]?.name || currentDim);
   $('adminChip').classList.toggle('hidden', !me.admin);
   $('adminChip').textContent = me.owner ? '👑 Владелец' : '👑 Админ';
   $('adminBtn').classList.toggle('hidden', !me.admin);
@@ -508,7 +549,7 @@ function renderAdmin() {
   if (!adminPlayers.length) { list.textContent = 'Нет данных.'; return; }
   for (const p of adminPlayers) {
     const row = document.createElement('div'); row.className = 'arow';
-    const badges = [p.owner ? 'Владелец' : '', p.admin ? 'Админ' : '', p.key === me.nick.toLowerCase() ? 'Это вы' : ''].filter(Boolean).join(' · ');
+    const badges = [p.owner ? 'Владелец' : '', p.admin ? 'Админ' : '', DIMS[p.dim]?.short || '', p.key === me.nick.toLowerCase() ? 'Это вы' : ''].filter(Boolean).join(' · ');
     row.innerHTML = `<div class="who"><b></b><div class="badges">${badges}</div></div>
       <div>🪙 <span class="cval">${p.coins.toLocaleString('ru-RU')}</span></div>
       <div class="coinsbox"><input type="number" min="1" value="${adminAmounts[p.key] || 100}" class="amt"><button class="mc-btn give">+ Выдать</button><button class="mc-btn take">− Забрать</button></div>
@@ -516,6 +557,12 @@ function renderAdmin() {
         <button class="mc-btn ${p.creative ? 'on' : 'off'} tcr">Креатив: ${p.creative ? 'ВКЛ' : 'ВЫКЛ'}</button>
         <button class="mc-btn ${p.flight ? 'on' : 'off'} tfl">Полёт: ${p.flight ? 'ВКЛ' : 'ВЫКЛ'}</button>
         <button class="mc-btn ${p.admin ? 'on' : 'off'} tad" ${p.owner && p.admin ? 'disabled title="Владельца нельзя лишить прав"' : ''}>Админ: ${p.admin ? 'ВКЛ' : 'ВЫКЛ'}</button>
+        <div class="dimbox">
+          <button class="mc-btn dimow ${p.dim==='overworld'?'on':''}">Мир</button>
+          <button class="mc-btn dimne ${p.dim==='nether'?'on':''}">Ад</button>
+          <button class="mc-btn dimen ${p.dim==='end'?'on':''}">Энд</button>
+        </div>
+        <div class="givebox"><select class="gitem"></select><button class="mc-btn gbtn">Выдать инструмент</button></div>
       </div>`;
     row.querySelector('b').textContent = p.nick;
     const amt = () => Math.abs(parseInt(row.querySelector('.amt').value, 10) || 0);
@@ -525,6 +572,12 @@ function renderAdmin() {
     row.querySelector('.tcr').onclick = () => act('creative', !p.creative);
     row.querySelector('.tfl').onclick = () => act('flight', !p.flight);
     row.querySelector('.tad').onclick = () => act('admin', !p.admin);
+    row.querySelector('.dimow').onclick = () => act('dim', 'overworld');
+    row.querySelector('.dimne').onclick = () => act('dim', 'nether');
+    row.querySelector('.dimen').onclick = () => act('dim', 'end');
+    const sel = row.querySelector('.gitem');
+    for (const id of GIVEABLE) { const o = document.createElement('option'); o.value = id; o.textContent = itemName(id); sel.appendChild(o); }
+    row.querySelector('.gbtn').onclick = () => act('give', Number(sel.value));
     row.querySelector('.amt').addEventListener('keydown', (e) => e.stopPropagation());
     row.querySelector('.amt').addEventListener('input', (e) => (adminAmounts[p.key] = e.target.value));
     list.appendChild(row);
@@ -684,7 +737,9 @@ function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
     case 'welcome': localStorage.setItem('bc_nick', nick); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
-    case 'block': setBlockLocal(m.x, m.y, m.z, m.id); break;
+    case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
+    case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
+    case 'dimension': applyDimension(m); break;
     case 'inv': inventory = m.inventory; if (me) me.inventory = inventory; renderHotbar(); if (uiOpen === 'inv') renderInventory(); break;
     case 'pos': for (const [id, x, y, z, ry, rx, mv, fl] of m.list) { if (id === myId) continue; const r = remotes.get(id); if (r) { Object.assign(r.target, { x, y, z, ry, rx }); r.moving = !!mv; r.fly = !!fl; } } break;
     case 'pjoin': addRemote(m); break;
@@ -715,27 +770,61 @@ function handle(m, nick) {
   }
 }
 
-function startGame(m) {
-  myId = m.id; me = m.player; inventory = me.inventory || {}; spawn = m.spawn;
-  gen = createGenerator(m.seed);
-  // генерируем чанки и применяем изменения игроков
+function setAtmosphere(dim) {
+  currentDim = dim || 'overworld';
+  const clouds = scene.children.find((o) => o.material && o.material.map === scene.userData.clouds) || scene.userData.cloudMesh;
+  if (dim === 'nether') {
+    const c = new THREE.Color(0x4a1010);
+    scene.background = c; scene.fog.color.copy(c); scene.fog.near = 12; scene.fog.far = 64;
+    if (scene.userData.cloudMesh) scene.userData.cloudMesh.visible = false;
+  } else if (dim === 'end') {
+    const c = new THREE.Color(0x0a0818);
+    scene.background = c; scene.fog.color.copy(c); scene.fog.near = 25; scene.fog.far = 110;
+    if (scene.userData.cloudMesh) scene.userData.cloudMesh.visible = false;
+  } else {
+    scene.background = SKY; scene.fog.color.copy(SKY); scene.fog.near = 60; scene.fog.far = 140;
+    if (scene.userData.cloudMesh) scene.userData.cloudMesh.visible = true;
+  }
+  renderStatus();
+}
+
+function rebuildWorld(seed, edits, dim, pos) {
+  gen = createGenerator(seed, dim);
+  setAtmosphere(dim);
+  for (let k = 0; k < meshes.length; k++) if (meshes[k]) { for (const m of meshes[k]) if (m) { scene.remove(m); m.geometry.dispose(); } meshes[k] = null; }
+  dirty.clear();
   for (let cz = 0; cz < WORLD_CHUNKS; cz++) for (let cx = 0; cx < WORLD_CHUNKS; cx++) chunks[ci(cx, cz)] = gen.generateChunk(cx, cz);
-  for (const [k, id] of Object.entries(m.edits)) { const [x, y, z] = k.split(',').map(Number); const c = chunks[ci(x >> 4, z >> 4)]; if (c) c[(x & 15) + (z & 15) * 16 + y * 256] = id; }
-  P.pos.set(m.pos.x, m.pos.y, m.pos.z);
-  // порядок построения: от ближних к дальним
+  for (const [k, id] of Object.entries(edits || {})) { const [x, y, z] = k.split(',').map(Number); const c = chunks[ci(x >> 4, z >> 4)]; if (c && y >= 0 && y < HEIGHT) c[(x & 15) + (z & 15) * 16 + y * 256] = id; }
+  if (pos) P.pos.set(pos.x, pos.y, pos.z);
+  P.vel.set(0, 0, 0);
   const order = [];
   for (let cz = 0; cz < WORLD_CHUNKS; cz++) for (let cx = 0; cx < WORLD_CHUNKS; cx++) order.push([cx, cz, Math.hypot(cx * 16 + 8 - P.pos.x, cz * 16 + 8 - P.pos.z)]);
   order.sort((a, b) => a[2] - b[2]);
   buildQueue = order.map((o) => [o[0], o[1]]);
+}
+
+function applyDimension(m) {
+  toast('Измерение: ' + (DIMS[m.dim]?.name || m.dim));
+  for (const id of [...remotes.keys()]) removeRemote(id);
+  rebuildWorld(m.seed, m.edits, m.dim, m.pos);
+  spawn = m.spawn;
+  portalTimer = -2;
+  for (const r of m.players || []) addRemote(r);
+}
+
+function startGame(m) {
+  myId = m.id; me = m.player; inventory = me.inventory || {}; spawn = m.spawn;
+  currentDim = m.dim || 'overworld';
+  rebuildWorld(m.seed, m.edits, currentDim, m.pos);
   for (const r of m.players) addRemote(r);
   $('join').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  if (isTouch) $('touch').classList.remove('hidden');
+  if (isTouch) { $('touch').classList.remove('hidden'); $('fsBtn').classList.remove('hidden'); setupOrientation(); }
   started = true;
   renderStatus(); renderHotbar(); updateHand();
   if (!isTouch) $('pause').classList.remove('hidden');
-  chatLine({ sys: true, kind: 'info', text: 'Добро пожаловать! T — чат, E — инвентарь, /help — команды' + (me.admin ? ', P — админ-панель' : '') });
-  window.__game = { get me() { return me; }, get fps() { return fps; }, get dbg() { return { mouseL, target, breakProg, locked: document.pointerLockElement === renderer.domElement }; }, P, getBlock, remotes, get ready() { return buildQueue.length === 0; } };
+  chatLine({ sys: true, kind: 'info', text: 'Добро пожаловать! T — чат, E — инвентарь и крафт, /help — команды' + (me.admin ? ', P — админ-панель' : '') + '. Портал в Ад: рамка из обсидиана 4×5.' });
+  window.__game = { get me() { return me; }, get fps() { return fps; }, get dbg() { return { mouseL, target, breakProg, locked: document.pointerLockElement === renderer.domElement }; }, P, getBlock, remotes, get dim() { return currentDim; }, get ready() { return buildQueue.length === 0; } };
 }
 let buildQueue = [];
 
@@ -755,6 +844,14 @@ function frame(now) {
   if (!active) { for (const k in keys) keys[k] = false; mouseL = mouseR = false; }
   const nearReady = meshes[ci(Math.max(0, Math.min(WORLD_CHUNKS - 1, Math.floor(P.pos.x / 16))), Math.max(0, Math.min(WORLD_CHUNKS - 1, Math.floor(P.pos.z / 16))))];
   if (nearReady) physics(dt);
+  if (nearReady) {
+    const bid = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.9), Math.floor(P.pos.z));
+    if (bid === B.PORTAL || bid === B.END_PORTAL) {
+      portalTimer += dt;
+      if (portalTimer > 1.5) { send({ t: 'enterPortal' }); portalTimer = -8; }
+    } else if (portalTimer > 0) portalTimer = 0;
+    else portalTimer = Math.min(0, portalTimer + dt);
+  }
   const eye = P.sneak && !P.flying ? 1.32 : 1.62;
   camera.position.set(P.pos.x, P.pos.y + eye, P.pos.z);
   camera.rotation.set(P.pitch, P.yaw, 0);
@@ -783,3 +880,30 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
+
+
+function goFullscreen() {
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (req) req.call(el).catch(() => {});
+  const o = screen.orientation || screen.mozOrientation;
+  if (o && o.lock) o.lock('landscape').catch(() => {});
+}
+function setupOrientation() {
+  const hint = $('rotateHint');
+  const sync = () => {
+    const portrait = matchMedia('(orientation: portrait)').matches;
+    hint.classList.toggle('hidden', !portrait);
+    hint.classList.toggle('show', portrait);
+  };
+  sync();
+  matchMedia('(orientation: portrait)').addEventListener('change', sync);
+  addEventListener('orientationchange', sync);
+  $('fsBtn').onclick = goFullscreen;
+  $('fsBtnHint').onclick = goFullscreen;
+  // попытаться сразу
+  goFullscreen();
+}
+if (isTouch) {
+  document.querySelectorAll('#touch button[data-k=fs]').forEach((b) => b.addEventListener('touchstart', (e) => { e.preventDefault(); goFullscreen(); }));
+}
