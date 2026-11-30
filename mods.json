@@ -1,0 +1,9 @@
+{
+  "weapons": [
+    {"id": "sword_steel", "name": "Стальной меч", "damage": 25, "range": 5},
+    {"id": "gun_pistol", "name": "Пистолет", "damage": 35, "range": 20}
+  ],
+  "armor": [
+    {"id": "chest_iron", "name": "Железный нагрудник", "defense": 10, "speedBonus": 1}
+  ]
+}
