@@ -752,3 +752,27 @@ server.listen(PORT, '0.0.0.0', () => {
   if (process.env.ADMIN_PASSWORD) console.log('Пароль администратора задан через ADMIN_PASSWORD');
   else console.log(`Пароль администратора: ${ADMIN_PASSWORD} (команда в чате: /login ${ADMIN_PASSWORD})`);
 });
+// в обработчике сообщения chat / командах
+const cmd = msg.split(' ')[0];
+const args = msg.split(' ').slice(1);
+
+if (cmd === '/kill') {
+  if (!isAdmin(player)) return send('Только админ', 'red');
+  const target = online.find(p => p.name === args.join(' '));
+  if (!target) return send('Игрок не найден', 'red');
+  damagePlayer(target, target.maxHp || 20);   // урон = всё здоровье
+  send(`${target.name} убит`, 'yellow');       // игрок возродится на спавне
+}
+if (cmd === '/clear') {
+  if (!isAdmin(player)) return send('Только админ', 'red');
+  const target = online.find(p => p.name === args.join(' '));
+  if (!target) return send('Игрок не найден', 'red');
+  target.inventory = Array(27).fill(null);     // 27 слотов инвентаря
+  syncInventory(target);
+  send(`Инвентарь ${target.name} очищен`, 'yellow');
+}// если игрок в воде или в лаве — можно всплывать
+if (inWater(p) || inLava(p)) {
+  const up = keys.space ? 1 : (inLava(p) ? 0.6 : 0); // лава всплывает сама
+  p.vy = Math.max(p.vy, up * swimSpeed);             // не даём тонуть/застрять
+  p.fallDamage = 0;                                  // нет урона от падения в жидкости
+}
