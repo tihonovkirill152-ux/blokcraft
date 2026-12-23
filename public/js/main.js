@@ -249,9 +249,8 @@ function physics(dt) {
   P.sneak = !!(keys.ShiftLeft || keys.ShiftRight || touchState.down);
   if (fwd <= 0) P.sprint = false;
   if (keys.ControlLeft && fwd > 0) P.sprint = true;
-  const feet = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.4), Math.floor(P.pos.z));
-  const eyes = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 1.2), Math.floor(P.pos.z));
-  P.inWater = feet === B.WATER || feet === B.LAVA || eyes === B.WATER || eyes === B.LAVA;
+  const fluidSamples = [0.2, 0.9, 1.6].map((y) => getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + y), Math.floor(P.pos.z)));
+  P.inWater = fluidSamples.includes(B.WATER) || fluidSamples.includes(B.LAVA);
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
   if (P.inWater && !P.flying) speed *= 0.55;
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
@@ -266,8 +265,10 @@ function physics(dt) {
     const ty = (jump ? 8 : 0) - (P.sneak ? 8 : 0);
     P.vel.y += (ty - P.vel.y) * Math.min(1, 10 * dt);
   } else if (P.inWater) {
-    P.vel.y -= 10 * dt; P.vel.y *= 1 - Math.min(1, 3 * dt);
-    if (jump) P.vel.y = Math.max(P.vel.y, 3.2);
+    P.vel.y *= 1 - Math.min(1, 2 * dt);
+    if (P.sneak) P.vel.y -= 10 * dt;
+    else if (jump) P.vel.y = Math.min(6, P.vel.y + 18 * dt);
+    else P.vel.y = Math.min(1.8, P.vel.y + 10 * dt);
   } else {
     P.vel.y -= 32 * dt;
     if (P.vel.y < -60) P.vel.y = -60;
@@ -321,6 +322,17 @@ outline.visible = false; scene.add(outline);
 const crackTex = crackTextures().map((c) => { const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; return t; });
 const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.006, 1.006, 1.006), new THREE.MeshBasicMaterial({ map: crackTex[0], transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
 crackMesh.visible = false; scene.add(crackMesh);
+const shotEffects = [];
+function showShot(m) {
+  const geometry = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(m.from.x, m.from.y, m.from.z),
+    new THREE.Vector3(m.to.x, m.to.y, m.to.z),
+  ]);
+  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0xffe58a, transparent: true, opacity: 0.9 }));
+  line.renderOrder = 5;
+  scene.add(line);
+  shotEffects.push({ line, expires: performance.now() + 180 });
+}
 
 // рука с блоком
 const hand = new THREE.Mesh(blockGeometry(B.GRASS), new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5, depthTest: false }));
@@ -687,7 +699,8 @@ function renderStatus() {
   $('adminChip').textContent = me.owner ? '👑 Владелец' : '👑 Админ';
   $('adminBtn').classList.toggle('hidden', !me.admin);
   document.querySelectorAll('.adminonly').forEach((e) => e.classList.toggle('hidden', !me.admin));
-  document.querySelectorAll('.flybtn,.flyonly').forEach((e) => e.classList.toggle('hidden', !me.flight));
+  document.querySelectorAll('.flybtn').forEach((e) => e.classList.toggle('hidden', !me.flight));
+  document.querySelectorAll('.flyonly').forEach((e) => e.classList.toggle('hidden', !me.flight && !P.inWater));
   renderVitals();
 }
 function toast(text, bad) {
@@ -922,6 +935,7 @@ function handle(m, nick) {
     case 'dimension': applyDimension(m); break;
     case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
     case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
+    case 'shot': showShot(m); break;
     case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
     case 'armor': { const r = remotes.get(m.id); if (r) { r.armor = m.armor; applyAvatarArmor(r.av, m.armor); } break; }
     case 'pos': for (const [id, x, y, z, ry, rx, mv, fl] of m.list) { if (id === myId) continue; const r = remotes.get(id); if (r) { Object.assign(r.target, { x, y, z, ry, rx }); r.moving = !!mv; r.fly = !!fl; } } break;
@@ -1048,6 +1062,15 @@ function frame(now) {
   hand.position.set(0.55 + bob, -0.5 - Math.abs(bob) - Math.sin(swing * Math.PI) * 0.15, -0.9 - Math.sin(swing * Math.PI) * 0.1);
   hand.rotation.x = -Math.sin(swing * Math.PI) * 0.6;
   updateRemotes(dt);
+  for (let i = shotEffects.length - 1; i >= 0; i--) {
+    const effect = shotEffects[i];
+    if (now >= effect.expires) {
+      scene.remove(effect.line);
+      effect.line.geometry.dispose();
+      effect.line.material.dispose();
+      shotEffects.splice(i, 1);
+    }
+  }
   scene.userData.clouds.offset.x += dt * 0.002;
   // отправка позиции
   sendT += dt;
