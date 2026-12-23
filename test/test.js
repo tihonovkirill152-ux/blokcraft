@@ -5,12 +5,13 @@ import os from 'os';
 import path from 'path';
 import WebSocket from 'ws';
 import { createGenerator, B, findPortalFrame, portalCells } from '../public/js/worldgen.js';
-import { I, dropFor, canHarvest, breakMultiplier, applyCraft, RECIPES, STARTER, emptyInv, stack, clickSlot, shiftMove, peekCraft, damageAfterArmor, armorPoints, countOf, addToInv, migrateInv, TIER } from '../public/js/items.js';
+import { I, ITEMS, dropFor, canHarvest, breakMultiplier, applyCraft, RECIPES, STARTER, emptyInv, stack, clickSlot, shiftMove, peekCraft, damageAfterArmor, armorPoints, armorSpeedBonus, countOf, addToInv, migrateInv, registerModItems, parseItem, TIER } from '../public/js/items.js';
 
 const PORT = 3100 + Math.floor(Math.random() * 500);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-test-'));
 const PW = 'secret-test-pw';
 let srv;
+registerModItems(JSON.parse(fs.readFileSync(new URL('../mods.json', import.meta.url), 'utf8')));
 function startServer(extra = {}) {
   return new Promise((res) => {
     srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT, DATA_DIR: DATA, ADMIN_PASSWORD: PW, ...extra }, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -54,6 +55,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 await startServer();
 console.log('Сервер на порту', PORT, 'данные в', DATA);
+const modsResponse = await fetch(`http://localhost:${PORT}/mods.json`);
+const mods = await modsResponse.json();
+check('сервер раздаёт описание дополнительных предметов', mods.weapons.some((item) => item.id === 'sword_steel'));
+check('название предмета из mods.json принимается для /give', parseItem('sword_steel') === I.STEEL_SWORD);
 
 const A = new Client('Кирилл'); const B2 = new Client('Гость');
 console.log('Вход игроков');
@@ -64,6 +69,70 @@ const wb = await B2.connect();
 check('B вошёл', wb.t === 'welcome');
 check('B — не админ', !B2.state.admin && !B2.state.owner);
 check('B видит A в списке игроков', wb.players.some((p) => p.nick === 'Кирилл'));
+
+console.log('Дополнительные предметы и атака');
+const modChest = B2.wait((m) => m.t === 'inv');
+A.send({ t: 'admin', action: 'give', target: 'Гость', value: 'chest_iron' });
+await modChest;
+const chestSlot = B2.state.bag.hotbar.findIndex((st) => st?.id === I.MOD_IRON_CHEST);
+check('админ выдаёт нагрудник из mods.json', chestSlot >= 0);
+if (chestSlot >= 0) {
+  const lifted = B2.wait((m) => m.t === 'inv');
+  B2.send({ t: 'invClick', where: 'hotbar', index: chestSlot });
+  await lifted;
+  const equipped = B2.wait((m) => m.t === 'inv');
+  B2.send({ t: 'invClick', where: 'armor', index: 1 });
+  await equipped;
+}
+const modSword = A.wait((m) => m.t === 'inv');
+A.send({ t: 'admin', action: 'give', target: 'Кирилл', value: 'sword_steel' });
+await modSword;
+const swordSlot = A.state.bag.hotbar.findIndex((st) => st?.id === I.STEEL_SWORD);
+check('админ выдаёт стальной меч', swordSlot >= 0);
+A.send({ t: 'pos', x: 96.5, y: 80, z: 100.5, ry: 0, rx: 0 });
+B2.send({ t: 'pos', x: 96.5, y: 80, z: 96.5, ry: 0, rx: 0 });
+if (swordSlot >= 0) A.send({ t: 'sel', sel: swordSlot });
+await sleep(80);
+const swordHit = B2.wait((m) => m.t === 'health' && m.health === 5);
+A.send({ t: 'attack' });
+check('стальной меч наносит урон с учётом защиты нагрудника', !!(await swordHit));
+if (chestSlot >= 0) {
+  const liftedArmor = B2.wait((m) => m.t === 'inv');
+  B2.send({ t: 'invClick', where: 'armor', index: 1 });
+  await liftedArmor;
+  const stowedArmor = B2.wait((m) => m.t === 'inv');
+  B2.send({ t: 'invClick', where: 'hotbar', index: chestSlot });
+  await stowedArmor;
+}
+{
+  const modArmor = emptyInv();
+  modArmor.armor[1] = stack(I.MOD_IRON_CHEST);
+  check('нагрудник добавляет 10 защиты и 1 скорости', armorPoints(modArmor) === 10 && armorSpeedBonus(modArmor) === 1);
+  check('броня из mods.json снижает урон меча до 15', damageAfterArmor(25, modArmor) === 15);
+}
+check('пистолет наносит 35 урона на расстоянии до 20 блоков', ITEMS[I.PISTOL]?.damage === 35 && ITEMS[I.PISTOL]?.range === 20);
+  const modPistol = A.wait((m) => m.t === 'inv');
+  A.send({ t: 'admin', action: 'give', target: 'Кирилл', value: 'gun_pistol' });
+  await modPistol;
+  const pistolSlot = A.state.bag.hotbar.findIndex((st) => st?.id === I.PISTOL);
+  check('админ выдаёт пистолет', pistolSlot >= 0);
+  if (pistolSlot >= 0) A.send({ t: 'sel', sel: pistolSlot });
+  const healedGuest = B2.wait((m) => m.t === 'health' && m.health === 20);
+  A.send({ t: 'admin', action: 'heal', target: 'Гость', value: true });
+  await healedGuest;
+  A.send({ t: 'pos', x: 96.5, y: 80, z: 130.5, ry: 0, rx: 0 });
+  B2.send({ t: 'pos', x: 96.5, y: 80, z: 109.5, ry: 0, rx: 0 });
+  await sleep(500);
+  A.send({ t: 'attack' });
+  await sleep(100);
+  check('пистолет не попадает за пределами 20 блоков', B2.state.health === 20);
+  B2.send({ t: 'pos', x: 96.5, y: 80, z: 112.5, ry: 0, rx: 0 });
+  await sleep(500);
+  const pistolHit = B2.wait((m) => m.t === 'health' && m.health === 0);
+  A.send({ t: 'attack' });
+  check('пистолет поражает игрока в пределах своей дальности', !!(await pistolHit));
+const safeHeldSlot = A.state.bag.hotbar.findIndex((st) => st?.id === I.STICK);
+if (safeHeldSlot >= 0) A.send({ t: 'sel', sel: safeHeldSlot });
 const dup = await new Client('кирилл', 'другой-токен-0123456789').connect();
 check('второй вход с тем же ником (онлайн) отклонён', dup.t === 'joinError');
 

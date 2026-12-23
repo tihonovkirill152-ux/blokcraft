@@ -7,12 +7,13 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells } from './public/js/worldgen.js';
-import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
+import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, registerModItems, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
+registerModItems(readJSON(path.join(__dirname, 'mods.json'), null));
 const PLAYERS_FILE = path.join(DATA_DIR, 'players.json');
 const PW_FILE = path.join(DATA_DIR, 'admin-password.txt');
 
@@ -156,6 +157,7 @@ for (const rec of Object.values(players)) ensureInv(rec);
 const app = express();
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules/three/build')));
 app.use(express.static(path.join(__dirname, 'public')));
+app.get('/mods.json', (req, res) => res.sendFile(path.join(__dirname, 'mods.json')));
 app.get('/config', (req, res) => res.json({ passwordRequired: !!SERVER_PASSWORD }));
 app.get('/health', (req, res) => res.json({ ok: true, online: clients.size }));
 const server = http.createServer(app);
@@ -222,12 +224,12 @@ function wearItem(inv, id, amount = 1) {
 }
 function findClient(c) { return [...clients].find(([, x]) => x === c) || [null, c]; }
 function hurt(c, raw, cause) {
-  if (!c || c.rec.creative) return;
+  if (!c || c.rec.creative) return false;
   ensureInv(c.rec);
   const now = Date.now();
-  if (now - (c.lastHurt || 0) < 450) return;
+  if (now - (c.lastHurt || 0) < 450) return false;
   const dmg = damageAfterArmor(raw, c.rec.inventory);
-  if (dmg <= 0) return;
+  if (dmg <= 0) return false;
   for (let i = 0; i < 4; i++) if (c.rec.inventory.armor[i]) c.rec.inventory.armor[i] = wearStack(c.rec.inventory.armor[i], 1);
   c.rec.health = Math.max(0, +(c.rec.health - dmg).toFixed(1));
   c.lastHurt = now;
@@ -235,6 +237,74 @@ function hurt(c, raw, cause) {
   if (ws) { pushHealth(c); pushInv(ws, c.rec); }
   broadcastArmor(c);
   if (c.rec.health <= 0) respawnPlayer(c, cause);
+  return true;
+}
+function rayBoxDistance(origin, direction, pos, maxRange) {
+  let near = 0, far = maxRange;
+  const bounds = [
+    [pos.x - 0.3, pos.x + 0.3, origin.x, direction.x],
+    [pos.y, pos.y + 1.8, origin.y, direction.y],
+    [pos.z - 0.3, pos.z + 0.3, origin.z, direction.z],
+  ];
+  for (const [min, max, start, dir] of bounds) {
+    if (Math.abs(dir) < 1e-8) {
+      if (start < min || start > max) return null;
+      continue;
+    }
+    let a = (min - start) / dir, b = (max - start) / dir;
+    if (a > b) [a, b] = [b, a];
+    near = Math.max(near, a);
+    far = Math.min(far, b);
+    if (near > far) return null;
+  }
+  return near <= maxRange ? near : null;
+}
+function hasLineOfSight(w, origin, direction, distance) {
+  for (let t = 0.2; t < distance - 0.2; t += 0.2) {
+    const id = w.getBlock(
+      Math.floor(origin.x + direction.x * t),
+      Math.floor(origin.y + direction.y * t),
+      Math.floor(origin.z + direction.z * t),
+    );
+    if (BLOCKS[id]?.solid) return false;
+  }
+  return true;
+}
+function attackPlayer(ws, c, w) {
+  ensureInv(c.rec);
+  const item = c.rec.inventory.hotbar[c.rec.sel | 0];
+  const weapon = item && ITEMS[item.id];
+  if (!weapon?.damage || !weapon.range) return;
+  const now = Date.now();
+  if (now - (c.lastAttack || 0) < 450) return;
+  c.lastAttack = now;
+
+  const pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, c.pos.rx));
+  const direction = {
+    x: -Math.sin(c.pos.ry) * Math.cos(pitch),
+    y: Math.sin(pitch),
+    z: -Math.cos(c.pos.ry) * Math.cos(pitch),
+  };
+  const origin = { x: c.pos.x, y: c.pos.y + 1.62, z: c.pos.z };
+  let nearest = null;
+  let nearestDistance = weapon.range;
+  for (const target of clients.values()) {
+    if (target === c || target.dim !== c.dim || target.rec.health <= 0) continue;
+    const distance = rayBoxDistance(origin, direction, target.pos, weapon.range);
+    if (distance == null || distance >= nearestDistance ||
+        !hasLineOfSight(w, origin, direction, distance)) continue;
+    nearest = target;
+    nearestDistance = distance;
+  }
+  if (!nearest || !hurt(nearest, weapon.damage, `от игрока ${c.rec.nick}`)) return;
+  if (weapon.dur) {
+    wearItem(c.rec.inventory, item.id, 1);
+    pushInv(ws, c.rec);
+    scheduleSave();
+  }
+  const [targetWs] = findClient(nearest);
+  send(ws, { t: 'chat', sys: true, kind: 'info', text: `Вы попали по игроку ${nearest.rec.nick}` });
+  if (targetWs) send(targetWs, { t: 'chat', sys: true, kind: 'error', text: `Вас атаковал игрок ${c.rec.nick}` });
 }
 function respawnPlayer(c, cause) {
   c.rec.health = MAX_HEALTH;
@@ -592,6 +662,10 @@ wss.on('connection', (ws) => {
         }
         break;
       }
+      case 'attack': {
+        attackPlayer(ws, c, w);
+        break;
+      }
       case 'place': {
         const { x, y, z, id } = m;
         if (![x, y, z, id].every(isInt)) return;
@@ -752,27 +826,3 @@ server.listen(PORT, '0.0.0.0', () => {
   if (process.env.ADMIN_PASSWORD) console.log('Пароль администратора задан через ADMIN_PASSWORD');
   else console.log(`Пароль администратора: ${ADMIN_PASSWORD} (команда в чате: /login ${ADMIN_PASSWORD})`);
 });
-// в обработчике сообщения chat / командах
-const cmd = msg.split(' ')[0];
-const args = msg.split(' ').slice(1);
-
-if (cmd === '/kill') {
-  if (!isAdmin(player)) return send('Только админ', 'red');
-  const target = online.find(p => p.name === args.join(' '));
-  if (!target) return send('Игрок не найден', 'red');
-  damagePlayer(target, target.maxHp || 20);   // урон = всё здоровье
-  send(`${target.name} убит`, 'yellow');       // игрок возродится на спавне
-}
-if (cmd === '/clear') {
-  if (!isAdmin(player)) return send('Только админ', 'red');
-  const target = online.find(p => p.name === args.join(' '));
-  if (!target) return send('Игрок не найден', 'red');
-  target.inventory = Array(27).fill(null);     // 27 слотов инвентаря
-  syncInventory(target);
-  send(`Инвентарь ${target.name} очищен`, 'yellow');
-}// если игрок в воде или в лаве — можно всплывать
-if (inWater(p) || inLava(p)) {
-  const up = keys.space ? 1 : (inLava(p) ? 0.6 : 0); // лава всплывает сама
-  p.vy = Math.max(p.vy, up * swimSpeed);             // не даём тонуть/застрять
-  p.fallDamage = 0;                                  // нет урона от падения в жидкости
-}
