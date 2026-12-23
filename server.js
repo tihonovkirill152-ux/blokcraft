@@ -270,6 +270,17 @@ function hasLineOfSight(w, origin, direction, distance) {
   }
   return true;
 }
+function shotBlockDistance(w, origin, direction, maxRange) {
+  for (let distance = 0.1; distance <= maxRange; distance += 0.1) {
+    const id = w.getBlock(
+      Math.floor(origin.x + direction.x * distance),
+      Math.floor(origin.y + direction.y * distance),
+      Math.floor(origin.z + direction.z * distance),
+    );
+    if (BLOCKS[id]?.solid) return distance;
+  }
+  return maxRange;
+}
 function attackPlayer(ws, c, w) {
   ensureInv(c.rec);
   const item = c.rec.inventory.hotbar[c.rec.sel | 0];
@@ -286,17 +297,30 @@ function attackPlayer(ws, c, w) {
     z: -Math.cos(c.pos.ry) * Math.cos(pitch),
   };
   const origin = { x: c.pos.x, y: c.pos.y + 1.62, z: c.pos.z };
+  const shotDistance = shotBlockDistance(w, origin, direction, weapon.range);
   let nearest = null;
-  let nearestDistance = weapon.range;
+  let nearestDistance = shotDistance;
   for (const target of clients.values()) {
     if (target === c || target.dim !== c.dim || target.rec.health <= 0) continue;
-    const distance = rayBoxDistance(origin, direction, target.pos, weapon.range);
+    const distance = rayBoxDistance(origin, direction, target.pos, shotDistance);
     if (distance == null || distance >= nearestDistance ||
         !hasLineOfSight(w, origin, direction, distance)) continue;
     nearest = target;
     nearestDistance = distance;
   }
-  if (!nearest || !hurt(nearest, weapon.damage, `от игрока ${c.rec.nick}`)) return;
+  const hit = !!(nearest && hurt(nearest, weapon.damage, `от игрока ${c.rec.nick}`));
+  const distance = nearest ? nearestDistance : shotDistance;
+  send(ws, {
+    t: 'shot',
+    from: origin,
+    to: {
+      x: origin.x + direction.x * distance,
+      y: origin.y + direction.y * distance,
+      z: origin.z + direction.z * distance,
+    },
+    hit,
+  });
+  if (!hit) return;
   if (weapon.dur) {
     wearItem(c.rec.inventory, item.id, 1);
     pushInv(ws, c.rec);
