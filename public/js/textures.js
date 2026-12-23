@@ -204,6 +204,11 @@ export function toolIcon(id) {
     } else {
       for (let y = 9; y <= 13; y++) { px(ctx, 4, y, m); px(ctx, 5, y, m); px(ctx, 10, y, m); px(ctx, 11, y, m); }
     }
+  } else if (it.weapon === 'ranged') {
+    for (let y = 7; y <= 9; y++) for (let x = 3; x <= 12; x++) px(ctx, x, y, MAT.iron);
+    for (let y = 4; y <= 7; y++) for (let x = 8; x <= 10; x++) px(ctx, x, y, MAT.iron);
+    for (let y = 9; y <= 13; y++) for (let x = 5; x <= 7; x++) px(ctx, x, y, MAT.dark);
+    px(ctx, 12, 6, MAT.dark); px(ctx, 13, 6, MAT.dark);
   } else if (it.tool) {
     const m = MAT[it.tier] || MAT.wood;
     handle(ctx, 3, 14, 9, 6, MAT.stick);

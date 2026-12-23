@@ -14,6 +14,7 @@ export const I = {
   GOLD_HELM: 204, GOLD_CHEST: 205, GOLD_LEGS: 206, GOLD_BOOTS: 207,
   DIA_HELM: 208, DIA_CHEST: 209, DIA_LEGS: 210, DIA_BOOTS: 211,
   NETH_HELM: 212, NETH_CHEST: 213, NETH_LEGS: 214, NETH_BOOTS: 215,
+  STEEL_SWORD: 216, PISTOL: 217, MOD_IRON_CHEST: 218,
 };
 
 export const DIMS = {
@@ -54,6 +55,11 @@ function adj(mat, slot) {
     netherite: ['Незеритовый шлем', 'Незеритовый нагрудник', 'Незеритовые поножи', 'Незеритовые ботинки'],
   };
   return map[mat][slot];
+}
+
+export function armorSpeedBonus(inv) {
+  if (!isBagInv(inv)) return 0;
+  return inv.armor.reduce((sum, st) => sum + (st ? (ITEMS[st.id]?.speedBonus || 0) : 0), 0);
 }
 
 export const ITEMS = {
@@ -139,6 +145,7 @@ export const GIVEABLE = [
 ];
 
 export const ITEM_ALIASES = {
+  sword_steel: I.STEEL_SWORD, gun_pistol: I.PISTOL, chest_iron: I.MOD_IRON_CHEST,
   wood_pick: I.WOOD_PICK, wooden_pickaxe: I.WOOD_PICK, деревянная_кирка: I.WOOD_PICK, кирка: I.WOOD_PICK,
   wood_axe: I.WOOD_AXE, топор: I.WOOD_AXE, wood_shovel: I.WOOD_SHOVEL, лопата: I.WOOD_SHOVEL, wood_sword: I.WOOD_SWORD, меч: I.WOOD_SWORD,
   stone_pick: I.STONE_PICK, каменная_кирка: I.STONE_PICK, stone_axe: I.STONE_AXE, stone_shovel: I.STONE_SHOVEL, stone_sword: I.STONE_SWORD,
@@ -611,6 +618,66 @@ export const CREATIVE_TABS = [
   { id: 'armor', name: 'Броня', ids: ARMORS },
   { id: 'items', name: 'Предметы', ids: [I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
 ];
+
+export function registerModItems(definitions) {
+  if (!definitions || !Array.isArray(definitions.weapons) || !Array.isArray(definitions.armor)) {
+    throw new Error('Некорректный mods.json: нужны массивы weapons и armor');
+  }
+  const seenIds = new Set();
+  const add = (mod, kind) => {
+    if (!mod || typeof mod.id !== 'string' || !/^[a-z][a-z0-9_]*$/.test(mod.id) ||
+        !Number.isSafeInteger(mod.gameId) || mod.gameId <= 0 || ITEMS[mod.gameId] || BLOCKS[mod.gameId] ||
+        ITEM_ALIASES[mod.id] !== mod.gameId || seenIds.has(mod.gameId) ||
+        typeof mod.name !== 'string' || !mod.name.trim()) {
+      throw new Error(`Некорректный предмет в mods.json: ${mod?.id || 'без id'}`);
+    }
+    seenIds.add(mod.gameId);
+    const bounded = (value, max) => Number.isFinite(value) && value > 0 && value <= max;
+    let item;
+    if (kind === 'weapon') {
+      if (!['melee', 'ranged'].includes(mod.type) || !bounded(mod.damage, 100) ||
+          !bounded(mod.range, 100) || (mod.durability != null && !bounded(mod.durability, 100000))) {
+        throw new Error(`Некорректные характеристики оружия в mods.json: ${mod.id}`);
+      }
+      item = {
+        name: mod.name,
+        weapon: mod.type,
+        damage: mod.damage,
+        range: mod.range,
+        ...(mod.type === 'melee' ? { tool: 'sword', tier: 'iron' } : {}),
+        ...(mod.durability ? { dur: mod.durability } : {}),
+        unstack: true,
+      };
+      TOOLS.push(mod.gameId);
+      if (mod.type === 'melee') ITEM_ALIASES.steel_sword = mod.gameId;
+      else ITEM_ALIASES.pistol = mod.gameId;
+    } else {
+      const armorSlot = SLOT_NAMES.indexOf(mod.slot);
+      if (armorSlot < 0 || !bounded(mod.defense, 20) ||
+          !Number.isFinite(mod.speedBonus) || mod.speedBonus < 0 || mod.speedBonus > 10 ||
+          !bounded(mod.durability, 100000) || typeof mod.color !== 'string' || !/^#[\da-f]{6}$/i.test(mod.color)) {
+        throw new Error(`Некорректные характеристики брони в mods.json: ${mod.id}`);
+      }
+      item = {
+        name: mod.name,
+        armor: SLOT_NAMES[armorSlot],
+        armorSlot,
+        tier: 'iron',
+        points: mod.defense,
+        defense: mod.defense,
+        speedBonus: mod.speedBonus,
+        dur: mod.durability,
+        color: Number.parseInt(mod.color.slice(1), 16),
+        unstack: true,
+      };
+      ARMORS.push(mod.gameId);
+    }
+    ITEMS[mod.gameId] = item;
+    GIVEABLE.push(mod.gameId);
+  };
+  for (const weapon of definitions.weapons) add(weapon, 'weapon');
+  for (const armor of definitions.armor) add(armor, 'armor');
+}
 
 export function parseItem(v) {
   if (v == null) return NaN;

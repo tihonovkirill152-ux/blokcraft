@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE } from './worldgen.js';
 import { makeAtlas, blockIcon, crackTextures, COLS, ROWS, toolIcon } from './textures.js';
-import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
+import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, armorSpeedBonus, registerModItems, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
 
+const modsResponse = await fetch('/mods.json');
+if (!modsResponse.ok) throw new Error(`Не удалось загрузить mods.json (${modsResponse.status})`);
+registerModItems(await modsResponse.json());
 const $ = (id) => document.getElementById(id);
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
@@ -249,7 +252,7 @@ function physics(dt) {
   const feet = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.4), Math.floor(P.pos.z));
   const eyes = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 1.2), Math.floor(P.pos.z));
   P.inWater = feet === B.WATER || feet === B.LAVA || eyes === B.WATER || eyes === B.LAVA;
-  let speed = P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317;
+  let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
   if (P.inWater && !P.flying) speed *= 0.55;
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
   let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
@@ -342,7 +345,7 @@ function updateHand() {
 }
 
 // ======================= Ломание/установка =======================
-let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, placeCooldown = 0;
+let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, attackCooldown = 0, placeCooldown = 0;
 function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id)); }
 
 function doBreak(t) {
@@ -379,7 +382,15 @@ function interact(dt) {
   else outline.visible = false;
   actCooldown -= dt; placeCooldown -= dt;
   const L = mouseL || touchState.break, R = mouseR || touchState.place;
-  if (L && target) {
+  if (L && ITEMS[heldId()]?.damage) {
+    breakProg = 0; breakTarget = ''; crackMesh.visible = false;
+    attackCooldown -= dt;
+    if (attackCooldown <= 0) {
+      send({ t: 'attack' });
+      attackCooldown = 0.45;
+      swing = 1;
+    }
+  } else if (L && target) {
     const key = target.x + ',' + target.y + ',' + target.z;
     if (key !== breakTarget) { breakTarget = key; breakProg = 0; }
     if (creative()) {
@@ -395,7 +406,7 @@ function interact(dt) {
         if (breakProg >= 1) { doBreak(target); breakProg = 0; breakTarget = ''; crackMesh.visible = false; }
       }
     }
-  } else { breakProg = 0; breakTarget = ''; crackMesh.visible = false; if (!L) actCooldown = 0; }
+  } else { breakProg = 0; breakTarget = ''; crackMesh.visible = false; if (!L) { actCooldown = 0; attackCooldown = 0; } }
   if (R && target && placeCooldown <= 0) { doPlace(target); placeCooldown = 0.25; }
   if (!R) placeCooldown = 0;
 }
