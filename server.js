@@ -44,31 +44,64 @@ const isInt = (v) => Number.isInteger(v);
 
 // ---------- миры по измерениям ----------
 function worldFile(dim) { return path.join(DATA_DIR, dim === 'overworld' ? 'world.json' : `world-${dim}.json`); }
+const WORLD_COORD_LIMIT = 1_000_000;
+function worldContains(dim, x, z) {
+  return dim === 'overworld'
+    ? Math.abs(x) <= WORLD_COORD_LIMIT && Math.abs(z) <= WORLD_COORD_LIMIT
+    : x >= 0 && z >= 0 && x < WORLD_SIZE && z < WORLD_SIZE;
+}
 function makeWorld(dim, seed) {
   let data = readJSON(worldFile(dim), null);
   if (!data || typeof data.seed !== 'number') data = { seed: seed, edits: {} };
   if (!data.edits) data.edits = {};
   const gen = createGenerator(data.seed, dim);
   const chunkCache = new Map();
+  const chunkEdits = new Map();
+  function validBlock(x, y, z) { return worldContains(dim, x, z) && y >= 0 && y < HEIGHT; }
+  function indexEdit(key, id) {
+    const [x, y, z] = key.split(',').map(Number);
+    if (![x, y, z, id].every(Number.isInteger) || !validBlock(x, y, z)) return;
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), chunkKey = cx + ',' + cz;
+    let edits = chunkEdits.get(chunkKey);
+    if (!edits) chunkEdits.set(chunkKey, edits = new Map());
+    edits.set((x - cx * CHUNK) + (z - cz * CHUNK) * CHUNK + y * CHUNK * CHUNK, id);
+  }
+  for (const [key, id] of Object.entries(data.edits)) indexEdit(key, id);
   function baseBlock(x, y, z) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) return B.AIR;
+    if (!validBlock(x, y, z)) return B.AIR;
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
     const k = cx + ',' + cz;
     let c = chunkCache.get(k);
-    if (!c) { c = gen.generateChunk(cx, cz); chunkCache.set(k, c); }
+    if (!c) {
+      c = gen.generateChunk(cx, cz);
+      chunkCache.set(k, c);
+      if (chunkCache.size > 256) chunkCache.delete(chunkCache.keys().next().value);
+    }
     return c[(x - cx * CHUNK) + (z - cz * CHUNK) * CHUNK + y * CHUNK * CHUNK];
   }
   function getBlock(x, y, z) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) return B.AIR;
+    if (!validBlock(x, y, z)) return B.AIR;
     const e = data.edits[x + ',' + y + ',' + z];
     return e !== undefined ? e : baseBlock(x, y, z);
   }
   function setBlock(x, y, z, id) {
+    if (!validBlock(x, y, z)) return;
     const key = x + ',' + y + ',' + z;
-    if (baseBlock(x, y, z) === id) delete data.edits[key]; else data.edits[key] = id;
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+    const chunkKey = cx + ',' + cz;
+    if (baseBlock(x, y, z) === id) {
+      delete data.edits[key];
+      const edits = chunkEdits.get(chunkKey);
+      edits?.delete((x - cx * CHUNK) + (z - cz * CHUNK) * CHUNK + y * CHUNK * CHUNK);
+      if (edits?.size === 0) chunkEdits.delete(chunkKey);
+    } else {
+      data.edits[key] = id;
+      indexEdit(key, id);
+    }
     scheduleSave();
   }
-  return { dim, data, gen, getBlock, setBlock };
+  function editsForChunk(cx, cz) { return [...(chunkEdits.get(cx + ',' + cz) || [])]; }
+  return { dim, data, gen, getBlock, setBlock, editsForChunk };
 }
 
 const overSeed = (readJSON(worldFile('overworld'), null) || {}).seed ?? Math.floor(Math.random() * 1e9);
@@ -378,7 +411,7 @@ function savePos(c) {
 
 function dimPayload(c) {
   const w = W(c.dim);
-  return { t: 'dimension', dim: c.dim, seed: w.data.seed, edits: w.data.edits, pos: c.pos, spawn: spawnPoint(c.dim), players: othersIn(c.dim, c) };
+  return { t: 'dimension', dim: c.dim, seed: w.data.seed, pos: c.pos, spawn: spawnPoint(c.dim), players: othersIn(c.dim, c) };
 }
 
 function setPlayerDim(c, dim, pos, silent) {
@@ -636,7 +669,7 @@ wss.on('connection', (ws) => {
       c = { id: nextId++, key, rec, dim, pos: { x: pos.x, y: pos.y, z: pos.z, ry: 0, rx: 0 } };
       clients.set(ws, c);
       const w = W(dim);
-      send(ws, { t: 'welcome', id: c.id, dim, seed: w.data.seed, edits: w.data.edits, player: publicState(rec), pos: c.pos, players: othersIn(dim, c), spawn: spawnPoint(dim) });
+      send(ws, { t: 'welcome', id: c.id, dim, seed: w.data.seed, player: publicState(rec), pos: c.pos, players: othersIn(dim, c), spawn: spawnPoint(dim) });
       broadcast({ t: 'pjoin', id: c.id, nick: rec.nick, pos: c.pos, admin: rec.admin, owner: !!rec.owner, creative: rec.creative, dim, armor: armorIds(rec) }, ws, dim);
       sysChat(`${rec.nick} зашёл(ла) в игру`, 'join');
       if (first) send(ws, { t: 'chat', sys: true, kind: 'admin', text: 'Вы первый игрок — теперь вы владелец и администратор сервера! Нажмите P, чтобы открыть админ-панель.' });
@@ -646,11 +679,25 @@ wss.on('connection', (ws) => {
 
     const w = W(c.dim);
     switch (m.t) {
+      case 'chunks': {
+        if (!Array.isArray(m.list) || m.list.length > 64) return;
+        const centerX = Math.floor(c.pos.x / CHUNK), centerZ = Math.floor(c.pos.z / CHUNK);
+        for (const coords of m.list) {
+          if (!Array.isArray(coords) || coords.length !== 2 || !coords.every(isInt)) continue;
+          const [cx, cz] = coords;
+          if (Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ)) > 8) continue;
+          const x = cx * CHUNK, z = cz * CHUNK;
+          if (!worldContains(c.dim, x, z) || !worldContains(c.dim, x + CHUNK - 1, z + CHUNK - 1)) continue;
+          send(ws, { t: 'chunk', dim: c.dim, cx, cz, edits: w.editsForChunk(cx, cz) });
+        }
+        break;
+      }
       case 'pos': {
         const p = c.pos;
-        p.x = Math.max(-5, Math.min(WORLD_SIZE + 5, num(m.x)));
+        const xLimit = c.dim === 'overworld' ? WORLD_COORD_LIMIT : WORLD_SIZE;
+        p.x = Math.max(c.dim === 'overworld' ? -xLimit : -5, Math.min(xLimit + (c.dim === 'overworld' ? 0 : 5), num(m.x)));
         p.y = Math.max(-50, Math.min(HEIGHT + 100, num(m.y)));
-        p.z = Math.max(-5, Math.min(WORLD_SIZE + 5, num(m.z)));
+        p.z = Math.max(c.dim === 'overworld' ? -xLimit : -5, Math.min(xLimit + (c.dim === 'overworld' ? 0 : 5), num(m.z)));
         p.ry = num(m.ry); p.rx = num(m.rx);
         p.moving = !!m.mv; p.fly = !!m.fl;
         c.dirty = true;
@@ -663,7 +710,7 @@ wss.on('connection', (ws) => {
         const id = w.getBlock(x, y, z);
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
-        if (!near || id === B.AIR || def?.liquid || (def?.unbreakable && !c.rec.creative) || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= HEIGHT) {
+        if (!near || id === B.AIR || def?.liquid || (def?.unbreakable && !c.rec.creative) || !worldContains(c.dim, x, z) || y < 0 || y >= HEIGHT) {
           return send(ws, { t: 'block', dim: c.dim, x, y, z, id });
         }
         const tool = toolForBreak(c.rec, m);
@@ -695,7 +742,7 @@ wss.on('connection', (ws) => {
         if (![x, y, z, id].every(isInt)) return;
         const cur = w.getBlock(x, y, z);
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
-        const inside = x >= 0 && z >= 0 && x < WORLD_SIZE && z < WORLD_SIZE && y >= 0 && y < HEIGHT;
+        const inside = worldContains(c.dim, x, z) && y >= 0 && y < HEIGHT;
         if (!inside || !near || !PLACEABLE.includes(id) || (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL)) return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur });
         if (!c.rec.creative) {
           if (countOf(c.rec.inventory, id) < 1) { pushInv(ws, c.rec); return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur }); }
