@@ -4,13 +4,14 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import WebSocket from 'ws';
-import { createGenerator, B, findPortalFrame, portalCells } from '../public/js/worldgen.js';
+import { createGenerator, B, HEIGHT, findPortalFrame, portalCells } from '../public/js/worldgen.js';
 import { I, ITEMS, dropFor, canHarvest, breakMultiplier, applyCraft, RECIPES, STARTER, emptyInv, stack, clickSlot, shiftMove, peekCraft, damageAfterArmor, armorPoints, armorSpeedBonus, countOf, addToInv, migrateInv, registerModItems, parseItem, TIER } from '../public/js/items.js';
 
 const PORT = 3100 + Math.floor(Math.random() * 500);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-test-'));
 const PW = 'secret-test-pw';
 let srv;
+fs.writeFileSync(path.join(DATA, 'world.json'), JSON.stringify({ seed: 1, edits: {} }));
 registerModItems(JSON.parse(fs.readFileSync(new URL('../mods.json', import.meta.url), 'utf8')));
 function startServer(extra = {}) {
   return new Promise((res) => {
@@ -69,6 +70,14 @@ const wb = await B2.connect();
 check('B вошёл', wb.t === 'welcome');
 check('B — не админ', !B2.state.admin && !B2.state.owner);
 check('B видит A в списке игроков', wb.players.some((p) => p.nick === 'Кирилл'));
+check('подключение не передаёт все правки мира', !Object.hasOwn(wa, 'edits'));
+{
+  const cx = Math.floor(wa.pos.x / 16), cz = Math.floor(wa.pos.z / 16);
+  const chunkWait = A.wait((m) => m.t === 'chunk' && m.cx === cx && m.cz === cz);
+  A.send({ t: 'chunks', list: [[cx, cz]] });
+  const chunk = await chunkWait;
+  check('сервер отдаёт правки запрошенного чанка', !!chunk && Array.isArray(chunk.edits));
+}
 
 console.log('Дополнительные предметы и атака');
 const modChest = B2.wait((m) => m.t === 'inv');
@@ -149,6 +158,23 @@ check('позиция A дошла до B', !!pm);
 
 console.log('Правки мира');
 const gen = createGenerator(wa.seed);
+const farChunk = gen.generateChunk(18, -7);
+check('обычный мир генерируется за прежней границей и на отрицательных координатах', farChunk instanceof Uint8Array && gen.heightAt(300, -96) > 0);
+{
+  let site = null;
+  const types = new Set();
+  for (let cz = -10; cz <= 10; cz++) for (let cx = -10; cx <= 10; cx++) {
+    for (const found of gen.structureSitesForChunk(cx, cz)) {
+      site ||= found;
+      types.add(found.type);
+    }
+  }
+  check('генератор создаёт деревни, башни и руины', ['village', 'tower', 'ruins'].every((type) => types.has(type)));
+  if (site) {
+    const sameSite = createGenerator(wa.seed).structureSitesForChunk(Math.floor(site.x / 16), Math.floor(site.z / 16));
+    check('структура генерируется детерминированно', sameSite.some((s) => s.x === site.x && s.z === site.z && s.type === site.type));
+  }
+}
 const x = 96, z = 96, h = gen.heightAt(x, z);
 // поставим игроков рядом
 A.send({ t: 'pos', x: x + 0.5, y: h + 1, z: z + 2.5, ry: 0, rx: 0 });
@@ -264,17 +290,24 @@ A.send({ t: 'craft', recipe: 'sticks' });
 await A.wait((m) => m.t === 'inv');
 check('крафт палок из досок', (A.state.inventory[I.STICK] || 0) === sticks0 + 4 && (A.state.inventory[B.PLANKS] || 0) === planks0 - 2);
 const cob0 = A.state.inventory[B.COBBLE] || 0;
-let stoneY = null;
-{ const ch = gen.generateChunk(Math.floor(x / 16), Math.floor(z / 16)); const lx = x & 15, lz = z & 15;
-  for (let y = h - 4; y > 2; y--) if (ch[lx + lz * 16 + y * 256] === B.STONE) { stoneY = y; break; } }
-A.send({ t: 'pos', x: x + 0.5, y: stoneY + 1, z: z + 0.5, ry: 0, rx: 0 });
+let stoneX = null, stoneZ = null, stoneY = null;
+for (let px = 80; px < 112 && stoneY == null; px++) for (let pz = 80; pz < 112 && stoneY == null; pz++) {
+  if (px === x && pz === z) continue;
+  const ch = gen.generateChunk(Math.floor(px / 16), Math.floor(pz / 16)), lx = px & 15, lz = pz & 15;
+  for (let y = gen.heightAt(px, pz) - 4; y > 3; y--) {
+    if (ch[lx + lz * 16 + y * 256] === B.STONE && ch[lx + lz * 16 + (y - 1) * 256] === B.STONE) {
+      stoneX = px; stoneZ = pz; stoneY = y; break;
+    }
+  }
+}
+A.send({ t: 'pos', x: stoneX + 0.5, y: stoneY + 1, z: stoneZ + 0.5, ry: 0, rx: 0 });
 await sleep(80);
-A.send({ t: 'break', x, y: stoneY, z }); // без кирки
-await sleep(120);
-check('камень без кирки не даёт булыжник', (A.state.inventory[B.COBBLE] || 0) === cob0);
-const sy2 = stoneY - 1;
-A.send({ t: 'break', x, y: sy2, z, tool: I.WOOD_PICK });
-await A.wait((m) => m.t === 'inv', 1500);
+const bareBlock = A.wait((m) => m.t === 'block' && m.x === stoneX && m.y === stoneY && m.z === stoneZ);
+A.send({ t: 'break', x: stoneX, y: stoneY, z: stoneZ, tool: 0 }); // без кирки
+check('без кирки блок ломается без дропа булыжника', (await bareBlock)?.id === B.AIR &&
+  (A.state.inventory[B.COBBLE] || 0) === cob0);
+A.send({ t: 'break', x: stoneX, y: stoneY - 1, z: stoneZ, tool: I.WOOD_PICK });
+await A.wait((m) => m.t === 'inv' && A.state.inventory[B.COBBLE] > cob0, 1500);
 check('камень киркой даёт булыжник', (A.state.inventory[B.COBBLE] || 0) >= cob0 + 1);
 const g0 = B2.state.inventory[I.DIA_PICK] || 0;
 const gv = B2.wait((m) => m.t === 'inv');
@@ -362,33 +395,56 @@ A.send({ t: 'admin', action: 'flight', target: 'Кирилл', value: false });
 await A.wait((m) => m.t === 'state');
 A.send({ t: 'admin', action: 'creative', target: 'Кирилл', value: false });
 await A.wait((m) => m.t === 'state' && m.player.creative === false);
-A.send({ t: 'pos', x: x + 0.5, y: h + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
-await sleep(50);
+const groundYAt = (px, pz) => {
+  const ch = gen.generateChunk(Math.floor(px / 16), Math.floor(pz / 16)), lx = px & 15, lz = pz & 15;
+  for (let y = HEIGHT - 2; y >= 0; y--) {
+    const id = ch[lx + lz * 16 + y * 256];
+    if (id !== B.AIR && id !== B.WATER && id !== B.LAVA) return y;
+  }
+  return 1;
+};
+async function prepareFallPlatform(client, nick, px, pz) {
+  const platformY = groundYAt(px, pz) + 1;
+  A.send({ t: 'admin', action: 'creative', target: nick, value: true });
+  await client.wait((m) => m.t === 'state' && m.player.creative === true);
+  client.send({ t: 'pos', x: px + 0.5, y: platformY, z: pz + 0.5, ry: 0, rx: 0, fl: 0 });
+  await sleep(50);
+  const placed = client.wait((m) => m.t === 'block' && m.x === px && m.y === platformY && m.z === pz && m.id === B.OBSIDIAN);
+  client.send({ t: 'place', x: px, y: platformY, z: pz, id: B.OBSIDIAN });
+  await placed;
+  A.send({ t: 'admin', action: 'creative', target: nick, value: false });
+  await client.wait((m) => m.t === 'state' && m.player.creative === false);
+  client.send({ t: 'pos', x: px + 0.5, y: platformY + 1, z: pz + 0.5, ry: 0, rx: 0, fl: 0 });
+  await sleep(50);
+  return platformY;
+}
+const fallPlatformA = await prepareFallPlatform(A, 'Кирилл', x, z);
 A.send({ t: 'admin', action: 'heal', target: 'Кирилл', value: true });
 await A.wait((m) => m.t === 'health' && m.health === 20, 1500);
 const htP = A.wait((m) => m.t === 'health' || (m.t === 'inv' && m.health != null && m.health < 20), 2500);
-A.send({ t: 'pos', x: x + 0.5, y: h + 20, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+const fallA = A.wait((m) => m.t === 'health' && m.health < 20, 2500);
+A.send({ t: 'pos', x: x + 0.5, y: fallPlatformA + 16, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
 await sleep(80);
-A.send({ t: 'pos', x: x + 0.5, y: h + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+A.send({ t: 'pos', x: x + 0.5, y: fallPlatformA + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
 await htP;
+await fallA;
 await sleep(80);
 const hpA = A.state.health;
 check('падение в броне наносит урон, но не убивает', hpA != null && hpA < 20 && hpA > 0);
 const dmgA = 20 - (hpA ?? 20);
 
-A.send({ t: 'admin', action: 'creative', target: 'Гость', value: false });
 A.send({ t: 'admin', action: 'flight', target: 'Гость', value: false });
 await B2.wait((m) => m.t === 'state', 1500);
-const hB = gen.heightAt(x + 2, z);
-B2.send({ t: 'pos', x: x + 2.5, y: hB + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
-await sleep(50);
+const fallPlatformB = await prepareFallPlatform(B2, 'Гость', x + 2, z);
 A.send({ t: 'admin', action: 'heal', target: 'Гость', value: true });
 await B2.wait((m) => m.t === 'health' && m.health === 20, 1500);
 const ht2P = B2.wait((m) => m.t === 'health' || (m.t === 'inv' && m.health != null && m.health < 20), 2500);
-B2.send({ t: 'pos', x: x + 2.5, y: hB + 20, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+const fallB = B2.wait((m) => m.t === 'health' && m.health < 20, 2500);
+B2.send({ t: 'pos', x: x + 2.5, y: fallPlatformB + 16, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
 await sleep(80);
-B2.send({ t: 'pos', x: x + 2.5, y: hB + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
+B2.send({ t: 'pos', x: x + 2.5, y: fallPlatformB + 1, z: z + 0.5, ry: 0, rx: 0, fl: 0 });
 await ht2P;
+await fallB;
 await sleep(80);
 const hpB = B2.state.health;
 const dmgB = 20 - (hpB ?? 20);
@@ -411,7 +467,7 @@ A.send({ t: 'chat', text: '/dim ад' });
 const dm = await dimA;
 check('админ /dim отправляет в Ад', dm && dm.dim === 'nether' && dm.seed !== wa.seed);
 check('второй игрок в обычном мире видит уход', !!(await leaveB));
-check('в приветствии Ада есть правки/seed', dm.edits != null && typeof dm.seed === 'number');
+check('в приветствии Ада есть seed без передачи всех правок', !Object.hasOwn(dm, 'edits') && typeof dm.seed === 'number');
 // блок в Аду не должен прийти B, который в обычном мире
 const netherGen = createGenerator(dm.seed, 'nether');
 const nh = netherGen.heightAt(96, 96);
@@ -447,6 +503,21 @@ A.send({ t: 'chat', text: '/dim мир' });
 await A.wait((m) => m.t === 'dimension' && m.dim === 'overworld');
 A.send({ t: 'admin', action: 'creative', target: 'Кирилл', value: true });
 await A.wait((m) => m.t === 'state' && m.player.creative);
+{
+  const x = -16, y = 60, z = 96;
+  A.send({ t: 'pos', x: x + 0.5, y, z: z + 0.5, ry: 0, rx: 0 });
+  await sleep(80);
+  const placed = A.wait((m) => m.t === 'block' && m.x === x && m.y === y && m.z === z && m.id === B.GOLD);
+  A.send({ t: 'place', x, y, z, id: B.GOLD });
+  check('в обычном мире можно ставить блоки на отрицательных координатах', !!(await placed));
+  A.send({ t: 'pos', x: 205.5, y: 40, z: 96.5, ry: 0, rx: 0 });
+  await sleep(80);
+  const beyondBoundary = A.wait((m) => m.t === 'chunk' && m.cx === 12 && m.cz === 6);
+  A.send({ t: 'chunks', list: [[12, 6]] });
+  check('сервер отдаёт чанки обычного мира за старой границей', !!(await beyondBoundary));
+  A.send({ t: 'pos', x: 96.5, y: 40, z: 96.5, ry: 0, rx: 0 });
+  await sleep(80);
+}
 // рамка портала
 {
   const map = {};
@@ -484,7 +555,15 @@ await startServer();
 const A2 = new Client('Кирилл');
 const w2 = await A2.connect();
 check('после перезапуска данные игрока на месте', w2.player.coins === 50 && w2.player.owner && w2.player.creative);
-check('после перезапуска правки мира на месте', w2.edits[`${x},${h + 1},${z}`] === B.GOLD);
+const restoredChunkWait = A2.wait((m) => m.t === 'chunk' && m.cx === Math.floor(x / 16) && m.cz === Math.floor(z / 16));
+A2.send({ t: 'chunks', list: [[Math.floor(x / 16), Math.floor(z / 16)]] });
+const restoredChunk = await restoredChunkWait;
+const restoredIndex = (x & 15) + (z & 15) * 16 + (h + 1) * 256;
+check('после перезапуска правки мира на месте', restoredChunk?.edits.some(([index, id]) => index === restoredIndex && id === B.GOLD));
+const negativeChunkWait = A2.wait((m) => m.t === 'chunk' && m.cx === -1 && m.cz === 6);
+A2.send({ t: 'chunks', list: [[-1, 6]] });
+const negativeChunk = await negativeChunkWait;
+check('правки обычного мира на отрицательных координатах сохраняются', negativeChunk?.edits.some(([index, id]) => index === 60 * 256 && id === B.GOLD));
 check('тот же seed мира', w2.seed === wa.seed);
 const netherFile = JSON.parse(fs.readFileSync(path.join(DATA, 'world-nether.json'), 'utf8'));
 check('мир Ада сохранился отдельно', netherFile.edits['96,' + (nh + 4) + ',96'] === B.GLOWSTONE);

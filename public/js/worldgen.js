@@ -2,7 +2,7 @@
 export const CHUNK = 16;
 export const HEIGHT = 64;
 export const WORLD_CHUNKS = 12;
-export const WORLD_SIZE = CHUNK * WORLD_CHUNKS; // 192 x 192 блоков
+export const WORLD_SIZE = CHUNK * WORLD_CHUNKS; // bounded size for the Nether and End
 export const SEA = 20;
 
 export const B = {
@@ -89,7 +89,7 @@ export function createGenerator(seed, dim = 'overworld') {
 
   const hCache = new Map();
   function heightAt(x, z) {
-    const k = x * 4096 + z;
+    const k = `${x},${z}`;
     let h = hCache.get(k);
     if (h !== undefined) return h;
     if (dim === 'nether') {
@@ -104,17 +104,15 @@ export function createGenerator(seed, dim = 'overworld') {
       const hills = fbm(x * 0.03 + 0.5, z * 0.03 + 0.5, 3);
       const mount = Math.max(0, fbm(x * 0.006 + 300.5, z * 0.006 + 300.5, 3) - 0.05) * 60;
       h = Math.floor(SEA + 3 + base * 16 + hills * 5 + mount);
-      const cx = WORLD_SIZE / 2, d = Math.max(Math.abs(x - cx), Math.abs(z - cx)) / cx;
-      if (d > 0.82) h = Math.floor(h - (d - 0.82) * 80);
       h = Math.max(3, Math.min(HEIGHT - 10, h));
     }
     hCache.set(k, h);
+    if (hCache.size > 8192) hCache.delete(hCache.keys().next().value);
     return h;
   }
 
   function treeAt(x, z) {
     if (dim !== 'overworld') return 0;
-    if (x < 3 || z < 3 || x > WORLD_SIZE - 4 || z > WORLD_SIZE - 4) return 0;
     const h = heightAt(x, z);
     if (h <= SEA + 1 || h > SEA + 26) return 0;
     const forest = fbm(x * 0.02 + 50.5, z * 0.02 + 50.5, 2);
@@ -131,6 +129,116 @@ export function createGenerator(seed, dim = 'overworld') {
     if (y <= 50 && hash2(x, y * 3, z + seed + 17) < 0.07) return B.COAL_ORE;
     if (y <= 12 && hash2(x, y, z + seed + 77) < 0.008) return B.OBSIDIAN;
     return B.STONE;
+  }
+
+  const structureSpacing = 128;
+  const structureCache = new Map();
+  function structureSite(cellX, cellZ) {
+    const key = `${cellX},${cellZ}`;
+    if (structureCache.has(key)) return structureCache.get(key);
+    const roll = hash2(cellX, cellZ, seed + 781);
+    if (dim !== 'overworld' || roll >= 0.65) {
+      structureCache.set(key, null);
+      if (structureCache.size > 2048) structureCache.delete(structureCache.keys().next().value);
+      return null;
+    }
+    let site = null;
+    for (let attempt = 0; attempt < 8 && !site; attempt++) {
+      const x = cellX * structureSpacing + 18 + Math.floor(hash2(cellX + attempt * 17, cellZ, seed + 782) * 92);
+      const z = cellZ * structureSpacing + 18 + Math.floor(hash2(cellX, cellZ + attempt * 29, seed + 783) * 92);
+      let min = HEIGHT, max = 0;
+      for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) {
+        const h = heightAt(x + dx, z + dz);
+        min = Math.min(min, h); max = Math.max(max, h);
+      }
+      if (min > SEA + 1 && max < HEIGHT - 16 && max - min <= 6) {
+        site = { x, z, y: max, type: roll < 0.2 ? 'village' : roll < 0.4 ? 'tower' : 'ruins' };
+      }
+    }
+    structureCache.set(key, site);
+    if (structureCache.size > 2048) structureCache.delete(structureCache.keys().next().value);
+    return site;
+  }
+  function structureSitesForChunk(cx, cz) {
+    if (dim !== 'overworld') return [];
+    const minX = cx * CHUNK, maxX = minX + CHUNK - 1;
+    const minZ = cz * CHUNK, maxZ = minZ + CHUNK - 1;
+    const firstX = Math.floor((minX - 24) / structureSpacing), lastX = Math.floor((maxX + 24) / structureSpacing);
+    const firstZ = Math.floor((minZ - 24) / structureSpacing), lastZ = Math.floor((maxZ + 24) / structureSpacing);
+    const sites = [];
+    for (let sx = firstX; sx <= lastX; sx++) for (let sz = firstZ; sz <= lastZ; sz++) {
+      const site = structureSite(sx, sz);
+      if (site && Math.abs(site.x - (minX + maxX) / 2) <= 24 && Math.abs(site.z - (minZ + maxZ) / 2) <= 24) sites.push(site);
+    }
+    return sites;
+  }
+  function buildStructure(site, set) {
+    const clear = (x, z, width, depth, height) => {
+      for (let dx = 0; dx < width; dx++) for (let dz = 0; dz < depth; dz++) {
+        const ground = heightAt(x + dx, z + dz);
+        for (let y = ground + 1; y < site.y; y++) set(x + dx, y, z + dz, B.COBBLE, false);
+        for (let y = site.y; y <= site.y + height; y++) set(x + dx, y, z + dz, B.AIR, false);
+        set(x + dx, site.y - 1, z + dz, B.COBBLE, false);
+      }
+    };
+    if (site.type === 'village') {
+      for (const [dx, dz] of [[-10, -8], [4, -8], [-3, 7]]) {
+        const hx = site.x + dx, hz = site.z + dz, y = site.y;
+        clear(hx - 3, hz - 3, 7, 7, 7);
+        for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+          const edge = Math.abs(x) === 3 || Math.abs(z) === 3;
+          set(hx + x, y, hz + z, B.PLANKS, false);
+          if (edge) for (let h = 1; h <= 3; h++) {
+            const door = x === 0 && z === 3 && h <= 2;
+            const window = h === 2 && ((Math.abs(x) === 3 && z === 0) || (Math.abs(z) === 3 && x === 2));
+            if (door) continue;
+            set(hx + x, y + h, hz + z, window ? B.GLASS : (Math.abs(x) === 3 && Math.abs(z) === 3 ? B.LOG : B.PLANKS), false);
+          }
+          set(hx + x, y + 4 + Math.floor((3 - Math.max(Math.abs(x), Math.abs(z))) / 2), hz + z, B.BRICK, false);
+        }
+      }
+      const cx = site.x, cz = site.z, y = site.y;
+      for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+        if (Math.max(Math.abs(x), Math.abs(z)) === 2) set(cx + x, y, cz + z, B.COBBLE, false);
+      }
+      set(cx, y, cz, B.WATER, false);
+      for (let i = -10; i <= 10; i++) {
+        for (const dz of [-1, 0, 1]) {
+          set(cx + i, y, cz + dz, B.GRAVEL, false);
+          set(cx + dz, y, cz + i, B.GRAVEL, false);
+        }
+      }
+    } else if (site.type === 'tower') {
+      const x = site.x, z = site.z, y = site.y;
+      clear(x - 4, z - 4, 9, 9, 16);
+      for (let level = 0; level < 3; level++) {
+        const base = y + level * 5;
+        for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+          const edge = Math.abs(dx) === 3 || Math.abs(dz) === 3;
+          if (level === 0 || level === 2) set(x + dx, base, z + dz, B.COBBLE, false);
+          if (edge) for (let h = 1; h <= 4; h++) {
+            const window = h === 2 && (dx === 0 || dz === 0) && (level === 1 || level === 2);
+            set(x + dx, base + h, z + dz, window ? B.GLASS : (Math.abs(dx) === 3 && Math.abs(dz) === 3 ? B.LOG : B.BRICK), false);
+          }
+        }
+      }
+      for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+        if (Math.abs(dx) === 4 || Math.abs(dz) === 4) set(x + dx, y + 15, z + dz, B.BRICK, false);
+      }
+    } else {
+      const x = site.x, z = site.z, y = site.y;
+      clear(x - 6, z - 6, 13, 13, 9);
+      for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) {
+        const height = 2 + Math.floor(hash2(x + dx, z + dz, seed + 784) * 5);
+        const wall = Math.abs(dx) === 5 || Math.abs(dz) === 5;
+        if (!wall || hash2(x + dx * 3, z + dz * 7, seed + 785) < 0.28) continue;
+        for (let h = 0; h < height; h++) {
+          const block = hash2(dx + h, dz - h, seed + 786) < 0.48 ? B.BRICK : B.COBBLE;
+          set(x + dx, y + 1 + h, z + dz, block, false);
+        }
+      }
+      for (const [dx, dz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) set(x + dx, y + 1, z + dz, B.GOLD, false);
+    }
   }
 
   function generateChunk(cx, cz) {
@@ -242,6 +350,7 @@ export function createGenerator(seed, dim = 'overworld') {
       for (let y = base; y < top; y++) set(x, y, z, B.LOG, false);
       set(x, base - 1, z, B.DIRT, false);
     }
+    for (const site of structureSitesForChunk(cx, cz)) buildStructure(site, set);
     // портал в Энд — небольшая площадка в дальнем углу
     const ex = 160, ez = 160, eh = heightAt(ex, ez);
     if (eh > SEA && cx * CHUNK - 4 <= ex && (cx + 1) * CHUNK + 4 > ex && cz * CHUNK - 4 <= ez && (cz + 1) * CHUNK + 4 > ez) {
@@ -253,7 +362,7 @@ export function createGenerator(seed, dim = 'overworld') {
     }
     return data;
   }
-  return { heightAt, generateChunk, seed, dim };
+  return { heightAt, generateChunk, structureSitesForChunk, seed, dim };
 }
 
 // Рамка портала в Ад: внутренность 2×3 (рамка 4×5) в плоскости XY или ZY

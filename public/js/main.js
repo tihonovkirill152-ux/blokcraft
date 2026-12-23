@@ -12,9 +12,12 @@ const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in win
 // ======================= Состояние =======================
 let ws = null, myId = 0, me = null; // me = публичное состояние игрока с сервера
 let gen = null, started = false;
-const chunks = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
-const meshes = new Array(WORLD_CHUNKS * WORLD_CHUNKS);
+const chunks = new Map();
+const meshes = new Map();
 const dirty = new Set();
+const requestedChunks = new Set();
+const queuedChunks = new Set();
+const pendingChunkEdits = new Map();
 const remotes = new Map();
 let bag = emptyInv();
 let cursor = null;
@@ -84,18 +87,22 @@ const matWater = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, t
 }
 
 // ======================= Мир =======================
-const ci = (cx, cz) => cx + cz * WORLD_CHUNKS;
+const ci = (cx, cz) => `${cx},${cz}`;
+const outsideWorld = (x, z) => currentDim === 'overworld'
+  ? Math.abs(x) > WORLD_COORD_LIMIT || Math.abs(z) > WORLD_COORD_LIMIT
+  : x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE;
 function getBlock(x, y, z) {
   if (y < 0) return B.BEDROCK;
-  if (y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return B.AIR;
-  const c = chunks[ci(x >> 4, z >> 4)];
+  if (y >= HEIGHT || outsideWorld(x, z)) return B.AIR;
+  const c = chunks.get(ci(x >> 4, z >> 4));
   if (!c) return B.AIR;
   return c[(x & 15) + (z & 15) * 16 + y * 256];
 }
 function setBlockLocal(x, y, z, id) {
-  if (y < 0 || y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return;
+  if (y < 0 || y >= HEIGHT || outsideWorld(x, z)) return;
   const cx = x >> 4, cz = z >> 4;
-  const c = chunks[ci(cx, cz)];
+  const c = chunks.get(ci(cx, cz));
+  if (!c) return;
   const i = (x & 15) + (z & 15) * 16 + y * 256;
   if (c[i] === id) return;
   c[i] = id;
@@ -103,7 +110,7 @@ function setBlockLocal(x, y, z, id) {
   const lx = x & 15, lz = z & 15;
   for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]]) {
     const nx = cx + dx, nz = cz + dz;
-    if (nx < 0 || nz < 0 || nx >= WORLD_CHUNKS || nz >= WORLD_CHUNKS) continue;
+    if (!chunks.has(ci(nx, nz))) continue;
     if ((dx === -1 && lx !== 0) || (dx === 1 && lx !== 15) || (dz === -1 && lz !== 0) || (dz === 1 && lz !== 15)) continue;
     dirty.add(ci(nx, nz));
   }
@@ -128,7 +135,8 @@ function tileUV(tile, u, v) {
 
 function buildChunk(cx, cz) {
   const S = { pos: [], uv: [], col: [], idx: [] }, W = { pos: [], uv: [], col: [], idx: [] };
-  const c = chunks[ci(cx, cz)];
+  const c = chunks.get(ci(cx, cz));
+  if (!c) return;
   const ox = cx * CHUNK, oz = cz * CHUNK;
   for (let y = 0; y < HEIGHT; y++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
     const id = c[lx + lz * 16 + y * 256];
@@ -186,11 +194,11 @@ function buildChunk(cx, cz) {
     return m;
   };
   const k = ci(cx, cz);
-  if (meshes[k]) for (const m of meshes[k]) if (m) { scene.remove(m); m.geometry.dispose(); }
+  if (meshes.has(k)) for (const m of meshes.get(k)) if (m) { scene.remove(m); m.geometry.dispose(); }
   const ms = [mk(S, matSolid), mk(W, matWater)];
   if (ms[1]) ms[1].renderOrder = 1;
   for (const m of ms) if (m) scene.add(m);
-  meshes[k] = ms;
+  meshes.set(k, ms);
 }
 
 // Геометрия одного блока (для руки)
@@ -217,7 +225,7 @@ const canFly = () => !!(me && me.flight);
 const creative = () => !!(me && me.creative);
 
 function solidAt(x, y, z) {
-  if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return y >= 0 && y < HEIGHT + 20; // невидимые стены мира
+  if (outsideWorld(x, z)) return y >= 0 && y < HEIGHT + 20; // невидимые стены мира
   return BLOCKS[getBlock(x, y, z)].solid;
 }
 function collides(px, py, pz) {
@@ -374,7 +382,7 @@ function doPlace(t) {
     return;
   }
   const x = t.x + t.n[0], y = t.y + t.n[1], z = t.z + t.n[2];
-  if (y < 0 || y >= HEIGHT || x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return;
+  if (y < 0 || y >= HEIGHT || outsideWorld(x, z)) return;
   const cur = getBlock(x, y, z);
   if (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL) return;
   if (!creative() && countOf(bag, id) < 1) { toast('Нет блоков «' + itemName(id) + '» — добудьте их!', true); return; }
@@ -932,6 +940,19 @@ function handle(m, nick) {
     case 'welcome': localStorage.setItem('bc_nick', nick); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
+    case 'chunk': {
+      if (m.dim && m.dim !== currentDim) break;
+      if (!Number.isInteger(m.cx) || !Number.isInteger(m.cz)) break;
+      const key = ci(m.cx, m.cz), chunk = chunks.get(key);
+      if (!requestedChunks.has(key)) break;
+      if (!Array.isArray(m.edits)) break;
+      if (!chunk) pendingChunkEdits.set(key, m.edits);
+      else {
+        applyChunkEdits(chunk, m.edits);
+        dirty.add(key);
+      }
+      break;
+    }
     case 'dimension': applyDimension(m); break;
     case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
     case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
@@ -985,19 +1006,83 @@ function setAtmosphere(dim) {
   renderStatus();
 }
 
+const LOAD_RADIUS = 5, UNLOAD_RADIUS = 7, WORLD_COORD_LIMIT = 1_000_000;
+let streamCenterKey = null;
+function chunkInsideWorld(cx, cz) {
+  if (currentDim !== 'overworld' && (cx < 0 || cz < 0 || cx >= WORLD_CHUNKS || cz >= WORLD_CHUNKS)) return false;
+  return Math.abs(cx * CHUNK) <= WORLD_COORD_LIMIT && Math.abs(cx * CHUNK + CHUNK - 1) <= WORLD_COORD_LIMIT &&
+    Math.abs(cz * CHUNK) <= WORLD_COORD_LIMIT && Math.abs(cz * CHUNK + CHUNK - 1) <= WORLD_COORD_LIMIT;
+}
+function applyChunkEdits(chunk, edits) {
+  for (const [index, id] of edits) if (Number.isInteger(index) && index >= 0 && index < chunk.length && Number.isInteger(id)) chunk[index] = id;
+}
+function dirtyAdjacentChunks(cx, cz) {
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const key = ci(cx + dx, cz + dz);
+    if (chunks.has(key)) dirty.add(key);
+  }
+}
+function streamChunks() {
+  if (!gen) return;
+  const centerX = Math.floor(P.pos.x / CHUNK), centerZ = Math.floor(P.pos.z / CHUNK);
+  streamCenterKey = ci(centerX, centerZ);
+  const missing = [];
+  for (let dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) for (let dx = -LOAD_RADIUS; dx <= LOAD_RADIUS; dx++) {
+    const cx = centerX + dx, cz = centerZ + dz, key = ci(cx, cz);
+    if (!chunkInsideWorld(cx, cz)) continue;
+    if (!chunks.has(key) && !queuedChunks.has(key)) {
+      buildQueue.push([cx, cz]);
+      queuedChunks.add(key);
+    }
+    if (!requestedChunks.has(key)) {
+      requestedChunks.add(key);
+      missing.push([cx, cz]);
+    }
+  }
+  for (const key of chunks.keys()) {
+    const [cx, cz] = key.split(',').map(Number);
+    if (Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ)) <= UNLOAD_RADIUS) continue;
+    const ms = meshes.get(key) || [];
+    for (const mesh of ms) if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
+    meshes.delete(key);
+    chunks.delete(key);
+    requestedChunks.delete(key);
+    dirty.delete(key);
+    pendingChunkEdits.delete(key);
+    dirtyAdjacentChunks(cx, cz);
+  }
+  buildQueue = buildQueue.filter(([cx, cz]) => {
+    const key = ci(cx, cz);
+    if (Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ)) <= UNLOAD_RADIUS) return true;
+    queuedChunks.delete(key);
+    requestedChunks.delete(key);
+    pendingChunkEdits.delete(key);
+    return false;
+  });
+  for (const key of requestedChunks) {
+    const [cx, cz] = key.split(',').map(Number);
+    if (Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ)) > UNLOAD_RADIUS) requestedChunks.delete(key);
+  }
+  buildQueue.sort((a, b) => Math.hypot(a[0] * CHUNK + 8 - P.pos.x, a[1] * CHUNK + 8 - P.pos.z) -
+    Math.hypot(b[0] * CHUNK + 8 - P.pos.x, b[1] * CHUNK + 8 - P.pos.z));
+  for (let i = 0; i < missing.length; i += 64) send({ t: 'chunks', list: missing.slice(i, i + 64) });
+}
+
 function rebuildWorld(seed, edits, dim, pos) {
   gen = createGenerator(seed, dim);
   setAtmosphere(dim);
-  for (let k = 0; k < meshes.length; k++) if (meshes[k]) { for (const m of meshes[k]) if (m) { scene.remove(m); m.geometry.dispose(); } meshes[k] = null; }
+  for (const ms of meshes.values()) for (const m of ms) if (m) { scene.remove(m); m.geometry.dispose(); }
+  chunks.clear();
+  meshes.clear();
+  requestedChunks.clear();
+  queuedChunks.clear();
+  pendingChunkEdits.clear();
   dirty.clear();
-  for (let cz = 0; cz < WORLD_CHUNKS; cz++) for (let cx = 0; cx < WORLD_CHUNKS; cx++) chunks[ci(cx, cz)] = gen.generateChunk(cx, cz);
-  for (const [k, id] of Object.entries(edits || {})) { const [x, y, z] = k.split(',').map(Number); const c = chunks[ci(x >> 4, z >> 4)]; if (c && y >= 0 && y < HEIGHT) c[(x & 15) + (z & 15) * 16 + y * 256] = id; }
+  streamCenterKey = null;
   if (pos) P.pos.set(pos.x, pos.y, pos.z);
   P.vel.set(0, 0, 0);
-  const order = [];
-  for (let cz = 0; cz < WORLD_CHUNKS; cz++) for (let cx = 0; cx < WORLD_CHUNKS; cx++) order.push([cx, cz, Math.hypot(cx * 16 + 8 - P.pos.x, cz * 16 + 8 - P.pos.z)]);
-  order.sort((a, b) => a[2] - b[2]);
-  buildQueue = order.map((o) => [o[0], o[1]]);
+  buildQueue = [];
+  streamChunks();
 }
 
 function applyDimension(m) {
@@ -1021,7 +1106,7 @@ function startGame(m) {
   renderStatus(); renderHotbar(); renderVitals(); updateHand();
   if (!isTouch) $('pause').classList.remove('hidden');
   chatLine({ sys: true, kind: 'info', text: 'Добро пожаловать! T — чат, E — инвентарь и крафт, /help — команды' + (me.admin ? ', P — админ-панель' : '') + '. Портал в Ад: рамка из обсидиана 4×5. Верстак — для инструментов и брони.' });
-  window.__game = { get me() { return me; }, get bag() { return bag; }, get health() { return health; }, get fps() { return fps; }, get dbg() { return { mouseL, target, breakProg, locked: document.pointerLockElement === renderer.domElement }; }, P, getBlock, remotes, get dim() { return currentDim; }, get ready() { return buildQueue.length === 0; } };
+  window.__game = { get me() { return me; }, get bag() { return bag; }, get health() { return health; }, get fps() { return fps; }, get dbg() { return { mouseL, target, breakProg, locked: document.pointerLockElement === renderer.domElement }; }, P, getBlock, remotes, get dim() { return currentDim; }, get ready() { return meshes.has(ci(Math.floor(P.pos.x / CHUNK), Math.floor(P.pos.z / CHUNK))); } };
 }
 let buildQueue = [];
 
@@ -1033,13 +1118,29 @@ function frame(now) {
   if (!started) return;
   // построение мешей (несколько за кадр)
   const t0 = performance.now();
-  while (buildQueue.length && performance.now() - t0 < 12) { const [cx, cz] = buildQueue.shift(); buildChunk(cx, cz); }
+  while (buildQueue.length && performance.now() - t0 < 12) {
+    const [cx, cz] = buildQueue.shift(), key = ci(cx, cz);
+    queuedChunks.delete(key);
+    let chunk = chunks.get(key);
+    if (!chunk) { chunk = gen.generateChunk(cx, cz); chunks.set(key, chunk); }
+    const edits = pendingChunkEdits.get(key);
+    if (edits) { applyChunkEdits(chunk, edits); pendingChunkEdits.delete(key); }
+    dirtyAdjacentChunks(cx, cz);
+    buildChunk(cx, cz);
+  }
   let n = 0;
-  for (const k of dirty) { if (n++ > 6) break; dirty.delete(k); if (chunks[k] && (meshes[k] || !buildQueue.length)) buildChunk(k % WORLD_CHUNKS, Math.floor(k / WORLD_CHUNKS)); }
+  for (const k of dirty) {
+    if (n++ > 6) break;
+    dirty.delete(k);
+    const [cx, cz] = k.split(',').map(Number);
+    if (chunks.has(k) && (meshes.has(k) || !buildQueue.length)) buildChunk(cx, cz);
+  }
 
   const active = isTouch ? !uiOpen : document.pointerLockElement === renderer.domElement;
   if (!active) { for (const k in keys) keys[k] = false; mouseL = mouseR = false; }
-  const nearReady = meshes[ci(Math.max(0, Math.min(WORLD_CHUNKS - 1, Math.floor(P.pos.x / 16))), Math.max(0, Math.min(WORLD_CHUNKS - 1, Math.floor(P.pos.z / 16))))];
+  const playerChunk = ci(Math.floor(P.pos.x / CHUNK), Math.floor(P.pos.z / CHUNK));
+  if (playerChunk !== streamCenterKey) streamChunks();
+  const nearReady = meshes.has(playerChunk);
   if (nearReady) physics(dt);
   if (nearReady) {
     const bid = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.9), Math.floor(P.pos.z));
@@ -1051,6 +1152,7 @@ function frame(now) {
   }
   const eye = P.sneak && !P.flying ? 1.32 : 1.62;
   camera.position.set(P.pos.x, P.pos.y + eye, P.pos.z);
+  if (scene.userData.cloudMesh) scene.userData.cloudMesh.position.set(P.pos.x, 95, P.pos.z);
   camera.rotation.set(P.pitch, P.yaw, 0);
   const tf = P.sprint && (P.vel.x ** 2 + P.vel.z ** 2) > 20 ? 80 : 70;
   if (Math.abs(camera.fov - tf) > 0.1) { camera.fov += (tf - camera.fov) * Math.min(1, dt * 8); camera.updateProjectionMatrix(); }
