@@ -13,6 +13,6 @@ services:
       - key: SERVER_PASSWORD
         sync: false        # пароль для друзей — введите при создании сервиса
       - key: ADMIN_PASSWORD
-        generateValue: true # пароль владельца — Render сгенерирует сам (виден в Environment)
+        generateValue: true # пароль владельца — Render (kirill5056)
       - key: DATA_DIR
         value: ./data
