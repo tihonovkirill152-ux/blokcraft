@@ -266,6 +266,7 @@ function physics(dt) {
   P.inWater = fluidSamples.includes(B.WATER) || fluidSamples.includes(B.LAVA);
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
   if (P.inWater && !P.flying) speed *= 0.55;
+  else if (driving && !P.flying) speed *= 2.8; // машина
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
   let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
@@ -293,7 +294,11 @@ function physics(dt) {
     const wasGround = P.onGround;
     for (const ax of ['x', 'z']) {
       const before = P.pos[ax];
-      if (moveAxis(ax, P.vel[ax] * sdt)) P.vel[ax] = 0;
+      if (moveAxis(ax, P.vel[ax] * sdt)) {
+        P.vel[ax] = 0;
+        // выбраться из воды на берег: упёрлись в стенку и жмём вверх или идём вперёд
+        if (P.inWater && !P.flying && !P.sneak && (jump || fwd > 0)) P.vel.y = Math.max(P.vel.y, 9.5);
+      }
       // присед не даёт упасть с края
       if (P.sneak && wasGround && !P.flying && !groundBelow(P.pos.x, P.pos.y, P.pos.z)) { P.pos[ax] = before; P.vel[ax] = 0; }
     }
@@ -363,6 +368,221 @@ function market(title, rows, sell) {
     add(row, 'button', action, () => send({ t: 'chat', text: cmd }));
   }
   document.body.appendChild(box);
+}
+function device(kind) {
+  market(kind, []);
+  const box = $('market');
+  box.lastChild.remove();
+  box.onkeydown = (e) => e.stopPropagation();
+  const screen = document.createElement('div');
+  const btn = (parent, text, fn) => {
+    const b = document.createElement('button'); b.textContent = text; b.onclick = fn;
+    b.style.cssText = 'padding:10px;margin:4px;font-size:16px'; parent.appendChild(b); return b;
+  };
+  const field = (tag, hint) => {
+    const i = document.createElement(tag); i.placeholder = hint;
+    i.style.cssText = 'display:block;width:95%;padding:8px;margin:6px 0'; screen.appendChild(i); return i;
+  };
+  const open = (url) => window.open(url, '_blank', 'noopener');
+  const apps = {
+    '▶️ YouTube': () => {
+      const link = field('input', 'Вставьте ссылку на видео YouTube');
+      const view = document.createElement('div');
+      btn(screen, 'Смотреть', () => {
+        const id = link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1];
+        view.textContent = id ? '' : 'Не похоже на ссылку YouTube';
+        if (!id) return;
+        const f = document.createElement('iframe');
+        f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1`;
+        f.allow = 'autoplay; encrypted-media; fullscreen';
+        f.referrerPolicy = 'strict-origin-when-cross-origin';
+        f.style.cssText = 'width:100%;aspect-ratio:16/9;border:0';
+        view.appendChild(f);
+      });
+      btn(screen, 'Найти на сайте YouTube', () => open('https://m.youtube.com'));
+      screen.appendChild(view);
+    },
+    '🧮 Калькулятор': () => {
+      const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
+      btn(screen, '=', () => {
+        const v = i.value.replace(/,/g, '.');
+        try { out.textContent = /^[\d+\-*/(). ]+$/.test(v) ? String(Function(`return (${v})`)()) : 'Только числа и + - * /'; } catch { out.textContent = 'Ошибка'; }
+      });
+      screen.appendChild(out);
+    },
+    '📝 Заметки': () => {
+      const i = field('textarea', 'Ваши заметки'); i.rows = 6;
+      i.value = localStorage.getItem('bc_notes') || '';
+      i.oninput = () => localStorage.setItem('bc_notes', i.value);
+    },
+    '💬 Сообщения': () => {
+      const i = field('input', 'Сообщение всем игрокам');
+      btn(screen, 'Отправить', () => { if (i.value.trim()) send({ t: 'chat', text: i.value.trim() }); i.value = ''; });
+    },
+    '🎒 Рюкзак': () => send({ t: 'chat', text: '/box pack' }),
+    '🗑 Вещи': () => send({ t: 'chat', text: '/box inv' }),
+    '🛒 Магазин': () => send({ t: 'chat', text: '/buy' }),
+    '⚖️ Аукцион': () => send({ t: 'chat', text: '/ayk' }),
+    '🎵 TikTok': () => open('https://www.tiktok.com'),
+    '👥 VK': () => open('https://vk.com'),
+  };
+  for (const [name, run] of Object.entries(apps)) btn(box, name, () => { screen.textContent = ''; run(); });
+  box.appendChild(screen);
+}
+function phoneButton() {
+  if ($('phoneBtn')) return;
+  const b = document.createElement('button');
+  b.id = 'phoneBtn'; b.textContent = '📱';
+  b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:24px;padding:8px 12px';
+  b.onclick = () => device('Телефон');
+  document.body.appendChild(b);
+}
+const tvs = new Map();
+function drawScreen(m) {
+  let s = tvs.get(m.id);
+  if (!s) {
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 200;
+    const tex = new THREE.CanvasTexture(canvas);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), new THREE.MeshBasicMaterial({ map: tex, fog: false }));
+    mesh.position.set(...m.pos); mesh.rotation.y = m.rot; scene.add(mesh);
+    tvs.set(m.id, s = { canvas, tex, mesh });
+  }
+  clearTimeout(s.timer); // экран исчезает, если сервер перестал о нём сообщать
+  setVideo(s, m.video, m.vt);
+  s.timer = setTimeout(() => { setVideo(s, ''); scene.remove(s.mesh); s.tex.dispose(); tvs.delete(m.id); }, 3000);
+  const g = s.canvas.getContext('2d');
+  g.fillStyle = '#05101f'; g.fillRect(0, 0, 320, 200);
+  g.fillStyle = '#fff'; g.font = '24px monospace'; g.textAlign = 'center';
+  g.fillText(`${m.score[0]} : ${m.score[1]}`, 160, 28);
+  if (m.game === 'race') {
+    g.fillRect(159, 40, 3, 160);
+    for (let i = 0; i < 2; i++) {
+      g.fillStyle = i ? '#35c759' : '#ffcc00'; g.fillRect(i * 160 + m.p[i] * 160 - 14, 160, 28, 36);
+      if (m.obs[i][1] >= 0) { g.fillStyle = '#ff3b30'; g.fillRect(i * 160 + m.obs[i][0] * 160 - 14, m.obs[i][1] * 190, 28, 24); }
+    }
+    g.fillStyle = '#fff';
+  } else {
+    g.fillRect(8, m.p[0] * 200 - 24, 8, 48); g.fillRect(304, m.p[1] * 200 - 24, 8, 48);
+    g.fillRect(m.ball[0] * 320 - 5, m.ball[1] * 200 - 5, 10, 10);
+  }
+  if (!m.active) g.fillText('Нажмите, чтобы играть', 160, 170);
+  s.tex.needsUpdate = true;
+}
+function gamepad(m) {
+  $('gamepad')?.remove();
+  const box = document.createElement('div');
+  box.id = 'gamepad';
+  box.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:90;display:flex;gap:12px;touch-action:none';
+  for (const ev of ['touchstart', 'touchmove', 'mousedown']) box.addEventListener(ev, (e) => e.stopPropagation());
+  const pad = (v) => send({ t: 'chat', text: `/pad ${m.id} ${v}` });
+  for (const [label, v] of [['🏓', 'pong'], ['🏎️', 'race'], ['▲◀', -1], ['▼▶', 1], ['✖', 'leave']]) {
+    const b = document.createElement('button'); b.textContent = label;
+    b.style.cssText = 'font-size:30px;padding:14px 22px;user-select:none';
+    if (v === 'leave') b.onclick = () => { pad(v); box.remove(); };
+    else if (typeof v === 'string') b.onclick = () => pad(v);
+    else {
+      b.onpointerdown = (e) => { e.stopPropagation(); pad(v); };
+      b.onpointerup = b.onpointercancel = b.onpointerleave = () => pad(0);
+    }
+    box.appendChild(b);
+  }
+  document.body.appendChild(box);
+  toast(m.side ? 'Вы играете справа' : 'Вы играете слева');
+}
+function setVideo(s, id = '', t = 0) {
+  if ((s.video || '') === id) return;
+  s.video = id; s.frame?.remove(); s.frame = null;
+  if (!id) return;
+  const f = document.createElement('iframe');
+  f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&start=${t}`;
+  f.allow = 'autoplay; encrypted-media; fullscreen';
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
+  f.style.cssText = 'position:fixed;border:0;z-index:1;display:none';
+  document.body.appendChild(f); s.frame = f;
+}
+// ролик рисуется поверх того места, где экран виден в кадре
+const corner = new THREE.Vector3();
+function placeVideos() {
+  for (const s of tvs.values()) {
+    if (!s.frame) continue;
+    const pts = [[-4, -2.5], [4, -2.5], [-4, 2.5], [4, 2.5]].map(([x, y]) => s.mesh.localToWorld(corner.set(x, y, 0)).project(camera).clone());
+    const show = camera.position.distanceTo(s.mesh.position) < 20 && pts.every((p) => p.z < 1);
+    s.frame.style.display = show ? '' : 'none';
+    if (!show) continue;
+    const xs = pts.map((p) => (p.x + 1) / 2 * innerWidth), ys = pts.map((p) => (1 - p.y) / 2 * innerHeight);
+    Object.assign(s.frame.style, { left: Math.min(...xs) + 'px', top: Math.min(...ys) + 'px', width: Math.max(...xs) - Math.min(...xs) + 'px', height: Math.max(...ys) - Math.min(...ys) + 'px' });
+  }
+}
+function remote() {
+  market('Пульт', []);
+  const box = $('market');
+  box.lastChild.textContent = 'Ссылка на видео YouTube:';
+  box.onkeydown = (e) => e.stopPropagation();
+  const link = document.createElement('input');
+  link.style.cssText = 'display:block;width:95%;padding:8px;margin:6px 0'; box.appendChild(link);
+  const cmd = (text) => { send({ t: 'chat', text }); closeUI(); };
+  for (const [label, fn] of [
+    ['▶️ Включить на экране', () => cmd(`/pad yt ${link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1] || 'x'}`)],
+    ['⏹ Выключить', () => cmd('/pad yt stop')],
+    ['🎮 Игры', () => cmd('/play game')],
+  ]) {
+    const b = document.createElement('button'); b.textContent = label; b.onclick = fn;
+    b.style.cssText = 'padding:10px;margin:4px;font-size:16px'; box.appendChild(b);
+  }
+}
+let driving = false;
+function storage(m) {
+  const own = m.kind === 'inv';
+  market(own ? 'Инвентарь' : m.kind === 'pack' ? 'Рюкзак' : 'Сундук', []);
+  const box = $('market');
+  box.lastChild.remove();
+  const cmd = (text) => send({ t: 'chat', text: `/box ${m.kind} ${text}` });
+  const btn = (parent, text, fn) => {
+    const b = document.createElement('button'); b.textContent = text; b.onclick = fn;
+    b.style.cssText = 'padding:8px 12px;margin:3px;font-size:15px'; parent.appendChild(b);
+  };
+  if (!own) btn(box, '⬇️ Положить предмет из руки', () => cmd('put'));
+  for (const r of m.rows) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;border-top:1px solid #555';
+    row.append(`${itemName(r.id)} ×${r.n}`);
+    const side = document.createElement('span'); row.appendChild(side);
+    if (!own) btn(side, 'Забрать', () => cmd(`take ${r.i}`));
+    else {
+      if (r.n > 1) btn(side, '✂️ Разделить', () => cmd(`split ${r.i}`));
+      btn(side, '🗑 Выбросить', () => { if (confirm(`Выбросить ${itemName(r.id)} ×${r.n}?`)) cmd(`drop ${r.i}`); });
+    }
+    box.appendChild(row);
+  }
+}
+function homes(m) {
+  market('Дома', []);
+  const box = $('market');
+  box.lastChild.textContent = 'На сколько дней (1–30):';
+  const days = document.createElement('input');
+  days.type = 'number'; days.min = 1; days.max = 30; days.value = 1; days.style.cssText = 'width:80px;padding:8px';
+  days.onkeydown = (e) => e.stopPropagation();
+  box.appendChild(days);
+  const buttons = m.items.map((h) => {
+    const b = document.createElement('button');
+    b.style.cssText = 'display:block;width:100%;padding:10px;margin:6px 0;font-size:16px';
+    b.onclick = () => { send({ t: 'chat', text: `/house ${h.k} ${days.value}` }); closeUI(); };
+    box.appendChild(b);
+    return [b, h];
+  });
+  days.oninput = () => { for (const [b, h] of buttons) b.textContent = `${h.name}: ${m.free ? 'бесплатно' : h.price * (+days.value || 0) + ' 🪙'}`; };
+  days.oninput();
+}
+// сутки: 10 минут день, 10 минут ночь, одинаково у всех игроков
+const DAY_SKY = SKY.clone(), NIGHT_SKY = new THREE.Color(0x070b1c), skyNow = SKY.clone();
+function updateNight() {
+  const t = (Date.now() / 1000) % 1200;
+  const k = currentDim === 'overworld' ? Math.max(0, Math.min(1, (t - 600) / 20, (1200 - t) / 20)) : 0;
+  matSolid.color.setScalar(1 - 0.7 * k); matWater.color.setScalar(1 - 0.7 * k);
+  if (currentDim === 'heaven') { scene.background = skyNow.set(0xffe9b8); scene.fog.color.copy(skyNow); return; }
+  if (currentDim !== 'overworld') return;
+  skyNow.copy(DAY_SKY).lerp(NIGHT_SKY, k);
+  scene.background = skyNow; scene.fog.color.copy(skyNow);
 }
 function showShot(m) {
   const geometry = new THREE.BufferGeometry().setFromPoints([
@@ -448,6 +668,14 @@ function doBreak(t) {
   swing = 1;
 }
 function doPlace(t) {
+  const held = heldId();
+  if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
+  if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
+  if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
+  if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
+  if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (t.id === 39) { device('Компьютер'); placeCooldown = 0.6; return; }
+  if (t.id === B.FURNACE) { send({ t: 'chat', text: '/furnace' }); placeCooldown = 0.6; return; }
   const id = heldId();
   if (t.id === B.CRAFTING_TABLE || t.id === B.PORTAL || t.id === B.END_PORTAL || ITEMS[id] || !PLACEABLE.includes(id)) {
     send({ t: 'use', x: t.x, y: t.y, z: t.z, item: id });
@@ -1025,7 +1253,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': phoneButton(); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
@@ -1045,7 +1273,13 @@ function handle(m, nick) {
     case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
     case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
     case 'shot': showShot(m); break;
-    case 'shop': market('Магазин', m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])); break;
+    case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
+    case 'homes': homes(m); break;
+    case 'box': storage(m); break;
+    case 'screen': drawScreen(m); break;
+    case 'pad': gamepad(m); break;
+    case 'device': device(m.kind); break;
+    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ['🎮 Приставка с экраном 8×5 — 500 🪙', 'Поставить', '/bigtv'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
     case 'ayk': market(`Аукцион · у вас ${m.coins} 🪙`, m.lots.map((l) => [`${itemName(l.id)} ×${l.n} — ${l.price} 🪙 (${l.seller})`, l.mine ? 'Снять' : 'Купить', `/ayk ${l.mine ? 'cancel' : 'buy'} ${l.uid}`]), true); break;
     case 'mobs': showMobs(m); break;
     case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
@@ -1270,6 +1504,8 @@ function frame(now) {
     }
   }
   scene.userData.clouds.offset.x += dt * 0.002;
+  updateNight();
+  placeVideos();
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
     b.t += rdt;
