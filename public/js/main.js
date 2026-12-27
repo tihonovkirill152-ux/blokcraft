@@ -430,7 +430,8 @@ function device(kind) {
         list.textContent = '';
         for (const url of load()) {
           const row = document.createElement('div'); row.append(url.replace('https://', '').slice(0, 30) + ' ');
-          btn(row, '▶️ Играть', () => open(url));
+          btn(row, '▶️ Играть', () => runGame(url));
+          btn(row, '↗️ Вкладка', () => open(url));
           btn(row, '🗑 Удалить', () => save(load().filter((u) => u !== url)));
           list.appendChild(row);
         }
@@ -599,6 +600,23 @@ function storage(m) {
     }
     box.appendChild(row);
   }
+}
+// скачанная игра запускается в окне поверх мира
+function runGame(url) {
+  if (url.startsWith(location.origin)) return toast('Эту ссылку открыть нельзя');
+  const box = $('market');
+  if (!box) return;
+  box.textContent = '';
+  box.style.inset = '2%';
+  const close = document.createElement('button');
+  close.textContent = '✖ Выйти из игры'; close.style.cssText = 'padding:8px 14px;font-size:16px';
+  close.onclick = () => closeUI();
+  const f = document.createElement('iframe');
+  f.src = url;
+  f.sandbox = 'allow-scripts allow-same-origin allow-pointer-lock allow-forms';
+  f.allow = 'autoplay; fullscreen; gamepad';
+  f.style.cssText = 'display:block;width:100%;height:calc(100% - 48px);border:0;background:#fff';
+  box.append(close, f);
 }
 function homes(m) {
   market('Дома', []);
