@@ -56,8 +56,10 @@ export const BLOCKS = [
   { name: 'Книжная полка', solid: true, tex: [8, 8, 40], hardness: 1.5, tool: 'axe' },
   { name: 'Стол', solid: true, tex: [41, 8, 42], hardness: 1.5, tool: 'axe' },
   { name: 'Лампа', solid: true, tex: [43, 43, 43], hardness: 0.5, emit: true },
+  { name: 'Телевизор', solid: true, tex: [45, 45, 44], hardness: 1, tool: 'pickaxe' },
+  { name: 'Компьютер', solid: true, tex: [45, 45, 46], hardness: 1, tool: 'pickaxe' },
 ];
-export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37];
+export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39];
 
 function mulberry(a) {
   return function () {

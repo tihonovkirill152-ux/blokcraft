@@ -368,6 +368,72 @@ function market(title, rows, sell) {
   }
   document.body.appendChild(box);
 }
+function device(kind) {
+  market(kind, []);
+  const box = $('market');
+  box.lastChild.remove();
+  box.onkeydown = (e) => e.stopPropagation();
+  const screen = document.createElement('div');
+  const btn = (parent, text, fn) => {
+    const b = document.createElement('button'); b.textContent = text; b.onclick = fn;
+    b.style.cssText = 'padding:10px;margin:4px;font-size:16px'; parent.appendChild(b); return b;
+  };
+  const field = (tag, hint) => {
+    const i = document.createElement(tag); i.placeholder = hint;
+    i.style.cssText = 'display:block;width:95%;padding:8px;margin:6px 0'; screen.appendChild(i); return i;
+  };
+  const open = (url) => window.open(url, '_blank', 'noopener');
+  const apps = {
+    '▶️ YouTube': () => {
+      const link = field('input', 'Вставьте ссылку на видео YouTube');
+      const view = document.createElement('div');
+      btn(screen, 'Смотреть', () => {
+        const id = link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1];
+        view.textContent = id ? '' : 'Не похоже на ссылку YouTube';
+        if (!id) return;
+        const f = document.createElement('iframe');
+        f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1`;
+        f.allow = 'autoplay; encrypted-media; fullscreen';
+        f.referrerPolicy = 'strict-origin-when-cross-origin';
+        f.style.cssText = 'width:100%;aspect-ratio:16/9;border:0';
+        view.appendChild(f);
+      });
+      btn(screen, 'Найти на сайте YouTube', () => open('https://m.youtube.com'));
+      screen.appendChild(view);
+    },
+    '🧮 Калькулятор': () => {
+      const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
+      btn(screen, '=', () => {
+        const v = i.value.replace(/,/g, '.');
+        try { out.textContent = /^[\d+\-*/(). ]+$/.test(v) ? String(Function(`return (${v})`)()) : 'Только числа и + - * /'; } catch { out.textContent = 'Ошибка'; }
+      });
+      screen.appendChild(out);
+    },
+    '📝 Заметки': () => {
+      const i = field('textarea', 'Ваши заметки'); i.rows = 6;
+      i.value = localStorage.getItem('bc_notes') || '';
+      i.oninput = () => localStorage.setItem('bc_notes', i.value);
+    },
+    '💬 Сообщения': () => {
+      const i = field('input', 'Сообщение всем игрокам');
+      btn(screen, 'Отправить', () => { if (i.value.trim()) send({ t: 'chat', text: i.value.trim() }); i.value = ''; });
+    },
+    '🛒 Магазин': () => send({ t: 'chat', text: '/buy' }),
+    '⚖️ Аукцион': () => send({ t: 'chat', text: '/ayk' }),
+    '🎵 TikTok': () => open('https://www.tiktok.com'),
+    '👥 VK': () => open('https://vk.com'),
+  };
+  for (const [name, run] of Object.entries(apps)) btn(box, name, () => { screen.textContent = ''; run(); });
+  box.appendChild(screen);
+}
+function phoneButton() {
+  if ($('phoneBtn')) return;
+  const b = document.createElement('button');
+  b.id = 'phoneBtn'; b.textContent = '📱';
+  b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:24px;padding:8px 12px';
+  b.onclick = () => device('Телефон');
+  document.body.appendChild(b);
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -480,6 +546,7 @@ function doBreak(t) {
   swing = 1;
 }
 function doPlace(t) {
+  if (t.id === 38 || t.id === 39) { device(t.id === 38 ? 'Телевизор' : 'Компьютер'); placeCooldown = 0.6; return; }
   if (t.id === B.FURNACE) { send({ t: 'chat', text: '/furnace' }); placeCooldown = 0.6; return; }
   const id = heldId();
   if (t.id === B.CRAFTING_TABLE || t.id === B.PORTAL || t.id === B.END_PORTAL || ITEMS[id] || !PLACEABLE.includes(id)) {
@@ -1058,7 +1125,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': phoneButton(); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
@@ -1080,6 +1147,7 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'device': device(m.kind); break;
     case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
     case 'ayk': market(`Аукцион · у вас ${m.coins} 🪙`, m.lots.map((l) => [`${itemName(l.id)} ×${l.n} — ${l.price} 🪙 (${l.seller})`, l.mine ? 'Снять' : 'Купить', `/ayk ${l.mine ? 'cancel' : 'buy'} ${l.uid}`]), true); break;
     case 'mobs': showMobs(m); break;

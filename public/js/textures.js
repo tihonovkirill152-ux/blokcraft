@@ -99,6 +99,9 @@ T[40] = paint((x, y, r) => y === 0 || y === 7 || y === 8 || y === 15 ? wood(r) :
 T[41] = paint((x, y, r) => edge(x, y) ? dark(r) : wood(r), 44);
 T[42] = paint((x, y, r) => y < 3 || x < 3 || x > 12 ? wood(r) : dark(r), 45);
 T[43] = paint((x, y, r) => edge(x, y) || x === 7 || y === 7 ? dark(r) : jitter(rgb(255, 225, 130), r, 18), 46);
+T[44] = paint((x, y, r) => edge(x, y) || y > 12 ? rgb(25, 25, 25) : x > 5 && x < 11 && y > 3 && y < 10 && x - 6 <= 3 - Math.abs(y - 6.5) ? rgb(255, 255, 255) : jitter(rgb(200, 30, 30), r, 10), 47);
+T[45] = paint((x, y, r) => jitter(rgb(45, 45, 50), r, 8), 48);
+T[46] = paint((x, y, r) => y < 11 && !edge(x, y) ? jitter(rgb(40, 120, 220), r, 10) : y > 12 && x % 2 ? rgb(200, 200, 200) : rgb(35, 35, 40), 49);
 
 export function makeAtlas() {
   const c = document.createElement('canvas');
@@ -186,6 +189,7 @@ export function toolIcon(id) {
   const egg = { [I.EGG_PIG]: [240, 150, 160], [I.EGG_COW]: [120, 80, 50], [I.EGG_SHEEP]: [230, 230, 225] }[id];
   if (egg) { for (let y = 2; y < 14; y++) { const w = y < 4 ? 2 : y < 6 ? 3 : y < 12 ? 4 : 3; for (let x = 8 - w; x < 8 + w; x++) px(ctx, x, y, (x * 3 + y * 5) % 11 ? egg : [70, 60, 60]); } }
   else if (id === 226 || id === 227) { const col = id === 226 ? [60, 160, 70] : [160, 80, 45]; for (const x of [4, 7, 10]) for (let y = 2; y < 14; y++) { px(ctx, x, y, y < 6 ? col : [225, 185, 60]); px(ctx, x + 1, y, y < 6 ? col : [180, 140, 40]); } }
+  else if (id === 229) { for (let y = 2; y < 15; y++) for (let x = 2; x < 14; x++) if (!(y < 5 && x > 5 && x < 10) && !(y > 6 && (x < 4 || x > 11))) px(ctx, x, y, [[75, 95, 45], [105, 110, 60], [60, 55, 35]][(x * 7 + y * 3 + (x >> 2)) % 3]); }
   else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }
   else if (id === I.STICK) { handle(ctx, 4, 13, 11, 4, MAT.stick); }
