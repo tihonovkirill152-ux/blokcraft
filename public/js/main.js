@@ -293,7 +293,11 @@ function physics(dt) {
     const wasGround = P.onGround;
     for (const ax of ['x', 'z']) {
       const before = P.pos[ax];
-      if (moveAxis(ax, P.vel[ax] * sdt)) P.vel[ax] = 0;
+      if (moveAxis(ax, P.vel[ax] * sdt)) {
+        P.vel[ax] = 0;
+        // выбраться из воды на берег: упёрлись в стенку и жмём вверх или идём вперёд
+        if (P.inWater && !P.flying && !P.sneak && (jump || fwd > 0)) P.vel.y = Math.max(P.vel.y, 9.5);
+      }
       // присед не даёт упасть с края
       if (P.sneak && wasGround && !P.flying && !groundBelow(P.pos.x, P.pos.y, P.pos.z)) { P.pos[ax] = before; P.vel[ax] = 0; }
     }
