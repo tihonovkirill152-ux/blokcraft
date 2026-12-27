@@ -116,7 +116,7 @@ const W = (dim) => worlds[dim] || worlds.overworld;
 // спавн: площадь 41×41 и отель на 4 этажа, строится при запуске сервера
 const MID = Math.floor(WORLD_SIZE / 2);
 const GROUND = Math.min(30, Math.max(SEA + 1, createGenerator(overSeed, 'overworld').heightAt(MID, MID)));
-const SPAWN = { x: MID - 20, z: MID - 20, s: 41, y: GROUND - 3, h: 64 - GROUND + 3 };
+const SPAWN = { x: MID - 20, z: MID - 20, s: 41, y: GROUND - 8, h: 64 - GROUND + 8 };
 function buildSpawn() {
   const w = W('overworld');
   const set = (x, y, z, id) => { if (w.getBlock(x, y, z) !== id) w.setBlock(x, y, z, id); };
@@ -158,6 +158,27 @@ function buildSpawn() {
   }
   // вход
   for (let x = 9; x <= 11; x++) for (let y = 1; y <= 3; y++) at(x, y, D - 1, B.AIR);
+  // подвал: кинотеатр
+  for (let x = 0; x < W0; x++) for (let z = 0; z < D; z++) {
+    const wall = x === 0 || x === W0 - 1 || z === 0 || z === D - 1;
+    at(x, -7, z, B.WOOL);
+    for (let y = -6; y <= -1; y++) at(x, y, z, wall ? B.BRICK : B.AIR);
+  }
+  for (const x of [1, 19]) for (const z of [2, 6, 10]) at(x, -2, z, B.LAMP);
+  for (const z of [6, 8, 10]) for (let x = 5; x <= 15; x++) if (x !== 10) at(x, -6, z, B.POUF);
+  // лестница вниз из холла
+  for (let i = 1; i <= 6; i++) for (const z of [9, 10]) {
+    at(19 - i, 0, z, B.AIR);
+    for (let y = -6; y <= -i; y++) at(19 - i, y, z, B.PLANKS);
+    for (let y = -i + 1; y < 0; y++) at(19 - i, y, z, B.AIR);
+  }
+  // большой экран 8×5
+  const cells = [];
+  for (let x = 6; x < 14; x++) for (let y = -6; y <= -2; y++) { at(x, y, 1, 38); cells.push([x0 + x, g + y, z0 + 1]); }
+  if (!screens.some((s) => s.id === 1)) screens.push({
+    id: 1, dim: 'overworld', cells, rot: 0, pos: [x0 + 10, g - 3.5, z0 + 2.02],
+    pl: [null, null], dir: [0, 0], p: [0.5, 0.5], ball: [0.5, 0.5, 0.03, 0.02], score: [0, 0],
+  });
 }
 
 function spawnPoint(dim = 'overworld', spread = 0) {
@@ -889,7 +910,7 @@ const saveScreens = () => { try { fs.writeFileSync(screensFile, JSON.stringify(s
 function bigtv(ws, c, reply) {
   const cost = c.rec.admin || c.rec.owner ? 0 : 500, w = W(c.dim);
   if (c.rec.coins < cost) return reply('Нужно 500 монет', 'error');
-  if (screens.length >= 4) return reply('Уже стоит 4 экрана', 'error');
+  if (screens.filter((s) => s.id !== 1).length >= 4) return reply('Уже стоит 4 экрана', 'error');
   const sx = Math.sin(c.pos.ry), cs = Math.cos(c.pos.ry), alongX = Math.abs(sx) > Math.abs(cs);
   const n = alongX ? [Math.sign(sx), 0] : [0, Math.sign(cs)]; // нормаль к игроку
   const fx = Math.floor(c.pos.x - n[0] * 6), fz = Math.floor(c.pos.z - n[1] * 6), y0 = Math.floor(c.pos.y);
@@ -1004,7 +1025,7 @@ function box(ws, c, parts, reply) {
   if (kind === 'pack') store = c.rec.pack || (c.rec.pack = Array(27).fill(null));
   else if (kind !== 'inv') {
     const [x, y, z] = kind.split(',').map(Number);
-    if (![x, y, z].every(Number.isInteger) || W(c.dim).getBlock(x, y, z) !== B.CHEST || Math.hypot(x - c.pos.x, y - c.pos.y, z - c.pos.z) > 8) return reply('Подойдите к сундуку', 'error');
+    if (![x, y, z].every(Number.isInteger) || ![B.CHEST, B.WARDROBE].includes(W(c.dim).getBlock(x, y, z)) || Math.hypot(x - c.pos.x, y - c.pos.y, z - c.pos.z) > 8) return reply('Подойдите к сундуку', 'error');
     if (protectedFrom(c.key, c.dim, x, y, z)) return reply('Это чужой сундук', 'error');
     store = chests[`${c.dim}:${kind}`] || (chests[`${c.dim}:${kind}`] = Array(27).fill(null));
   }
@@ -1211,7 +1232,7 @@ wss.on('connection', (ws) => {
         const { x, y, z } = m;
         if (![x, y, z].every(isInt)) return;
         const id = w.getBlock(x, y, z);
-        if (id === B.CHEST && chests[`${c.dim}:${x},${y},${z}`]?.some(Boolean)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Сначала заберите вещи из сундука' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
+        if ((id === B.CHEST || id === B.WARDROBE) && chests[`${c.dim}:${x},${y},${z}`]?.some(Boolean)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Сначала заберите вещи из сундука' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         if (protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужой дом или спавн' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
