@@ -1,7 +1,8 @@
 {
   "weapons": [
     {"id": "sword_steel", "gameId": 216, "type": "melee", "name": "Стальной меч", "damage": 25, "range": 5, "durability": 250},
-    {"id": "gun_pistol", "gameId": 217, "type": "ranged", "name": "Пистолет", "damage": 35, "range": 20}
+    {"id": "gun_pistol", "gameId": 217, "type": "ranged", "name": "Пистолет", "damage": 35, "range": 20},
+    {"id": "gun_rifle", "gameId": 223, "type": "ranged", "name": "Винтовка", "damage": 55, "range": 45}
   ],
   "armor": [
     {"id": "chest_iron", "gameId": 218, "name": "Усиленный железный нагрудник", "slot": "chestplate", "defense": 10, "speedBonus": 1, "durability": 240, "color": "#9aaec0"}

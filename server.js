@@ -26,7 +26,7 @@ function writeJSONAtomic(file, obj) {
   fs.renameSync(tmp, file);
 }
 
-let ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+let ADMIN_PASSWORD = process.env.OWNER_KEY || process.env.ADMIN_PASSWORD;
 if (!ADMIN_PASSWORD) {
   try { ADMIN_PASSWORD = fs.readFileSync(PW_FILE, 'utf8').trim(); } catch {}
   if (!ADMIN_PASSWORD) {
@@ -322,6 +322,10 @@ function attackPlayer(ws, c, w) {
   const now = Date.now();
   if (now - (c.lastAttack || 0) < 450) return;
   c.lastAttack = now;
+  if (weapon.weapon === 'ranged' && !c.rec.creative) {
+    if (countOf(c.rec.inventory, I.BULLET) < 1) return send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Нет пуль! Напишите /buy bullet' });
+    takeFromInv(c.rec.inventory, I.BULLET, 1); pushInv(ws, c.rec); scheduleSave();
+  }
 
   const pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, c.pos.rx));
   const direction = {
@@ -341,8 +345,17 @@ function attackPlayer(ws, c, w) {
     nearest = target;
     nearestDistance = distance;
   }
+  let prey = null;
+  for (const a of animals) {
+    const d = a.dim === c.dim ? rayBoxDistance(origin, direction, a, nearestDistance) : null;
+    if (d != null && d < nearestDistance && hasLineOfSight(w, origin, direction, d)) { prey = a; nearest = null; nearestDistance = d; }
+  }
+  if (prey && (prey.hp -= weapon.damage) <= 0) {
+    animals.splice(animals.indexOf(prey), 1);
+    c.rec.coins += 5; scheduleSave(); pushState(c.key);
+  }
   const hit = !!(nearest && hurt(nearest, weapon.damage, `от игрока ${c.rec.nick}`));
-  const distance = nearest ? nearestDistance : shotDistance;
+  const distance = nearest || prey ? nearestDistance : shotDistance;
   send(ws, {
     t: 'shot',
     from: origin,
@@ -583,6 +596,84 @@ function adminAction(actorKey, action, targetName, value) {
   return { ok: true, text };
 }
 
+// Владелец всегда только один: тот, кто последним ввёл пароль владельца
+function makeOwner(rec) {
+  for (const p of Object.values(players)) if (p !== rec && p.owner) { p.owner = false; p.admin = false; }
+  rec.owner = true; rec.admin = true;
+}
+
+const PROMO_FILE = path.join(DATA_DIR, 'promos.json');
+const promos = readJSON(PROMO_FILE, {});
+
+function ownerCommand(ws, c, cmd, parts, reply) {
+  const nick = String(parts[1] || '').toLowerCase();
+  if (cmd === 'promo') {
+    const sub = nick;
+    if (['create', 'delete', 'list'].includes(sub)) {
+      if (!c.rec.owner) return reply('Только для владельца', 'error');
+      if (sub === 'list') return reply('Промокоды: ' + (Object.keys(promos).join(', ') || 'нет'));
+      const code = String(parts[2] || '').toUpperCase();
+      if (!/^[A-ZА-ЯЁ0-9]{3,20}$/.test(code)) return reply('Код: 3–20 букв или цифр', 'error');
+      if (sub === 'delete') delete promos[code];
+      else {
+        const coins = Math.trunc(Number(parts[3]));
+        if (!(coins > 0 && coins <= 1e9)) return reply('/promo create КОД МОНЕТЫ', 'error');
+        promos[code] = coins;
+      }
+      writeJSONAtomic(PROMO_FILE, promos);
+      return reply(`Готово: ${code}`);
+    }
+    const code = sub.toUpperCase();
+    if (!Object.hasOwn(promos, code)) return reply('Такого промокода нет', 'error');
+    c.rec.promos ||= [];
+    if (c.rec.promos.includes(code)) return reply('Вы уже использовали этот код', 'error');
+    c.rec.promos.push(code);
+    c.rec.coins += promos[code];
+    scheduleSave(); pushState(c.key);
+    return reply(`Получено монет: ${promos[code]}`);
+  }
+  if (!c.rec.owner) return reply('Только для владельца', 'error');
+  const found = findOnline(nick);
+  if (!found) return reply('Игрок не в сети', 'error');
+  const [tws, t] = found;
+  if (cmd === 'kill') respawnPlayer(t, 'команда владельца');
+  else {
+    t.rec.inventory = migrateInv({});
+    t.rec.cursor = null;
+    pushInv(tws, t.rec); broadcastArmor(t); scheduleSave();
+    reply(`Инвентарь игрока ${t.rec.nick} очищен`);
+  }
+}
+
+const animals = [];
+let nextMob = 1;
+const free = (w, x, y, z) => !BLOCKS[w.getBlock(x, y, z)].solid;
+setInterval(() => {
+  const dims = new Set([...clients.values()].map((c) => c.dim));
+  for (const a of animals) {
+    if (!dims.has(a.dim)) continue;
+    const w = W(a.dim);
+    if (free(w, Math.floor(a.x), Math.floor(a.y - 0.1), Math.floor(a.z))) { a.y = Math.max(1, a.y - 0.5); continue; }
+    if (Math.random() < 0.05) { a.walk = Math.random() < 0.5 ? 0 : 1; a.ry = Math.random() * 6.28; }
+    if (!a.walk) continue;
+    const nx = a.x - Math.sin(a.ry) * 0.2, nz = a.z - Math.cos(a.ry) * 0.2, bx = Math.floor(nx), bz = Math.floor(nz), by = Math.floor(a.y);
+    if (free(w, bx, by, bz)) { a.x = nx; a.z = nz; }
+    else if (free(w, bx, by + 1, bz)) { a.x = nx; a.z = nz; a.y = by + 1; }
+    else a.ry += 2;
+  }
+  for (const dim of dims) broadcast({ t: 'mobs', dim, list: animals.filter((a) => a.dim === dim).map((a) => [a.id, a.type, a.x, a.y, a.z, a.ry]) }, null, dim);
+}, 200);
+
+const SHOP = { bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+function buy(c, name, reply) {
+  if (!Object.hasOwn(SHOP, name)) return reply('Магазин: ' + Object.entries(SHOP).map(([k, v]) => `/buy ${k} — ${v[2]} монет`).join(', '));
+  const [id, n, price] = SHOP[name];
+  if (!c.rec.owner && c.rec.coins < price) return reply('Не хватает монет', 'error');
+  if (!c.rec.owner) c.rec.coins -= price;
+  addInv(c.rec, id, n); scheduleSave(); pushState(c.key);
+  reply('Куплено: ' + itemName(id));
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -591,12 +682,14 @@ function handleCommand(ws, c, text) {
   const onOff = (s) => /^(on|1|вкл|да|true)$/i.test(s || '');
   const parseDim = (s) => ({ overworld: 'overworld', world: 'overworld', мир: 'overworld', nether: 'nether', ад: 'nether', hell: 'nether', end: 'end', энд: 'end' }[String(s || '').toLowerCase()]);
   switch (cmd) {
+    case 'promo': case 'kill': case 'clear': ownerCommand(ws, c, cmd, parts, reply); break;
+    case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply); break;
     case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn' + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
+      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
       break;
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
-        c.rec.admin = true; c.rec.owner = true; scheduleSave();
+        makeOwner(c.rec); scheduleSave();
         reply('Пароль верный — вы владелец и администратор сервера', 'admin');
         pushState(c.key); pushAdminLists();
       } else reply('Неверный пароль', 'error');
@@ -652,14 +745,14 @@ wss.on('connection', (ws) => {
       let rec = players[key];
       if (rec && rec.tokenHash && rec.tokenHash !== sha(token) && !pwOk)
         return send(ws, { t: 'joinError', error: 'Этот ник уже занят другим игроком. Выберите другой.' });
-      const first = !Object.values(players).some((p) => p.owner);
+      const first = false;
       if (!rec) {
         rec = players[key] = { nick, coins: 0, admin: false, owner: false, creative: false, flight: false, inventory: {}, pos: null, dim: 'overworld', posByDim: {}, created: Date.now() };
       }
       rec.posByDim = rec.posByDim || {};
       rec.dim = isDim(rec.dim) ? rec.dim : 'overworld';
       rec.tokenHash = sha(token);
-      if (first || pwOk) { rec.owner = true; rec.admin = true; }
+      if (pwOk) makeOwner(rec);
       rec.lastSeen = Date.now();
       ensureInv(rec);
       giveKit(rec);
@@ -760,6 +853,13 @@ wss.on('connection', (ws) => {
         if (!near) return;
         const id = w.getBlock(x, y, z);
         const item = c.rec.creative ? (m.item || 0) : (Number.isInteger(m.item) && (countOf(c.rec.inventory, m.item) > 0 || m.item === 0) ? m.item : 0);
+        const type = [I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP].indexOf(item);
+        if (type >= 0) {
+          if (animals.length >= 30 || !free(w, x, y + 1, z)) return;
+          animals.push({ id: nextMob++, type, dim: c.dim, x: x + 0.5, y: y + 1, z: z + 0.5, ry: 0, hp: 50, walk: 0 });
+          if (!c.rec.creative) { addInv(c.rec, item, -1); pushInv(ws, c.rec); scheduleSave(); }
+          return;
+        }
         if (id === B.CRAFTING_TABLE) {
           c.rec.workOpen = true;
           send(ws, { t: 'workbench', open: true });
@@ -894,6 +994,6 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); proc
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Сервер запущен: http://localhost:${PORT}`);
   console.log(SERVER_PASSWORD ? 'Приватный сервер: вход по паролю (SERVER_PASSWORD)' : 'Открытый сервер: пароль для входа не нужен');
-  if (process.env.ADMIN_PASSWORD) console.log('Пароль администратора задан через ADMIN_PASSWORD');
+  if (process.env.OWNER_KEY || process.env.ADMIN_PASSWORD) console.log('Пароль администратора задан через ADMIN_PASSWORD');
   else console.log(`Пароль администратора: ${ADMIN_PASSWORD} (команда в чате: /login ${ADMIN_PASSWORD})`);
 });
