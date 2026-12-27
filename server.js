@@ -881,6 +881,71 @@ function furnace(ws, c, parts, reply) {
   send(ws, { t: 'furnace', coal: countOf(inv, I.COAL), rows: SMELT.map(([from, to], i) => ({ i, from, to, have: countOf(inv, from) })) });
 }
 
+// приставка: стена 8×5 и общий пинг-понг
+const screens = [];
+function bigtv(ws, c, reply) {
+  const cost = c.rec.admin || c.rec.owner ? 0 : 500, w = W(c.dim);
+  if (c.rec.coins < cost) return reply('Нужно 500 монет', 'error');
+  if (screens.length >= 4) return reply('Уже стоит 4 экрана', 'error');
+  const sx = Math.sin(c.pos.ry), cs = Math.cos(c.pos.ry), alongX = Math.abs(sx) > Math.abs(cs);
+  const n = alongX ? [Math.sign(sx), 0] : [0, Math.sign(cs)]; // нормаль к игроку
+  const fx = Math.floor(c.pos.x - n[0] * 6), fz = Math.floor(c.pos.z - n[1] * 6), y0 = Math.floor(c.pos.y);
+  const cells = [];
+  for (let i = -4; i < 4; i++) for (let j = 0; j < 5; j++) cells.push([alongX ? fx : fx + i, y0 + j, alongX ? fz + i : fz]);
+  if (cells.some(([x, y, z]) => y >= HEIGHT || !worldContains(c.dim, x, z) || w.getBlock(x, y, z) !== B.AIR || protectedFrom(c.key, c.dim, x, y, z)))
+    return reply('Нужно свободное место 8×5 перед вами', 'error');
+  for (const [x, y, z] of cells) { w.setBlock(x, y, z, 38); broadcast({ t: 'block', dim: c.dim, x, y, z, id: 38 }, null, c.dim); }
+  screens.push({
+    id: Date.now(), dim: c.dim, cells, rot: Math.atan2(n[0], n[1]),
+    pos: [(alongX ? fx + 0.5 : fx) + n[0] * 0.52, y0 + 2.5, (alongX ? fz : fz + 0.5) + n[1] * 0.52],
+    pl: [null, null], dir: [0, 0], p: [0.5, 0.5], ball: [0.5, 0.5, 0.03, 0.02], score: [0, 0],
+  });
+  c.rec.coins -= cost; scheduleSave(); pushState(c.key);
+  reply('Экран поставлен. Нажмите по нему кнопкой ■, чтобы играть');
+}
+function pad(ws, c, parts, reply) {
+  if (parts[1] === 'open') {
+    const [x, y, z] = parts.slice(2).map(Number);
+    const s = screens.find((q) => q.dim === c.dim && q.cells.some((a) => a[0] === x && a[1] === y && a[2] === z));
+    if (!s) return send(ws, { t: 'device', kind: 'Телевизор' });
+    const online = (id) => [...clients.values()].some((o) => o.id === id);
+    let i = s.pl.indexOf(c.id);
+    if (i < 0) i = s.pl.findIndex((id) => id === null || !online(id));
+    if (i < 0) return reply('Оба джойстика заняты, можно смотреть');
+    if (!s.pl.some((id) => id !== null)) s.score = [0, 0];
+    s.pl[i] = c.id;
+    return send(ws, { t: 'pad', id: s.id, side: i });
+  }
+  const s = screens.find((q) => q.id === Number(parts[1])), i = s ? s.pl.indexOf(c.id) : -1;
+  if (i < 0) return;
+  if (parts[2] === 'leave') { s.pl[i] = null; s.dir[i] = 0; } else s.dir[i] = Math.sign(Number(parts[2]) || 0);
+}
+let frame = 0;
+function tickScreens() {
+  frame++;
+  for (let k = screens.length - 1; k >= 0; k--) {
+    const s = screens[k], w = W(s.dim);
+    if (s.cells.some(([x, y, z]) => w.getBlock(x, y, z) !== 38)) { screens.splice(k, 1); continue; }
+    s.pl = s.pl.map((id) => [...clients.values()].some((o) => o.id === id) ? id : null);
+    const active = s.pl.some((id) => id !== null);
+    if (active) {
+      const b = s.ball;
+      for (let i = 0; i < 2; i++) { // пустое место играет компьютер
+        const d = s.pl[i] !== null ? s.dir[i] : Math.abs(b[1] - s.p[i]) < 0.06 ? 0 : Math.sign(b[1] - s.p[i]) * 0.5;
+        s.p[i] = Math.max(0.1, Math.min(0.9, s.p[i] + d * 0.05));
+      }
+      b[0] += b[2]; b[1] += b[3];
+      if (b[1] < 0.02 || b[1] > 0.98) b[3] = (b[1] < 0.5 ? 1 : -1) * Math.abs(b[3]);
+      const i = b[0] < 0.05 ? 0 : b[0] > 0.95 ? 1 : -1;
+      if (i >= 0) {
+        if (Math.abs(b[1] - s.p[i]) < 0.12) { b[2] = (i ? -1 : 1) * Math.abs(b[2]); b[3] = (b[1] - s.p[i]) * 0.3; }
+        else { s.score[1 - i]++; s.ball = [0.5, 0.5, i ? -0.03 : 0.03, 0.02]; }
+      }
+    } else if (frame % 20) continue;
+    broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, active }, null, s.dim);
+  }
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -893,6 +958,8 @@ function handleCommand(ws, c, text) {
     case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply, ws); break;
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
+    case 'bigtv': bigtv(ws, c, reply); break;
+    case 'pad': pad(ws, c, parts, reply); break;
     case 'phone': send(ws, { t: 'device', kind: 'Телефон' }); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь':
@@ -1204,6 +1271,7 @@ wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => (ws.isAliv
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); process.exit(0); });
 
+setInterval(tickScreens, 100);
 buildSpawn(); // после объявления сохранения
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Сервер запущен: http://localhost:${PORT}`);
