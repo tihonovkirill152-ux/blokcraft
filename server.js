@@ -109,6 +109,7 @@ const worlds = {
   overworld: makeWorld('overworld', overSeed),
   nether: makeWorld('nether', (overSeed + 901) | 0),
   end: makeWorld('end', (overSeed + 1703) | 0),
+  heaven: makeWorld('heaven', (overSeed + 2600) | 0),
 };
 const W = (dim) => worlds[dim] || worlds.overworld;
 
@@ -778,7 +779,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -967,6 +968,75 @@ function tickScreens() {
   }
 }
 
+// огонь горит несколько секунд и перекидывается на дерево, листву и шерсть
+const fires = new Map();
+const BURNS = () => [B.PLANKS, B.LOG, B.LEAVES, B.WOOL, B.BOOKSHELF];
+function setFire(dim, x, y, z, id) {
+  W(dim).setBlock(x, y, z, id);
+  broadcast({ t: 'block', dim, x, y, z, id }, null, dim);
+}
+const canBurn = (dim, x, y, z) => worldContains(dim, x, z) && y > 0 && y < HEIGHT && !protectedFrom('', dim, x, y, z);
+function ignite(dim, x, y, z, spread) {
+  if (fires.size >= 60 || !canBurn(dim, x, y, z)) return;
+  setFire(dim, x, y, z, B.FIRE);
+  fires.set(`${dim},${x},${y},${z}`, { dim, x, y, z, spread, end: Date.now() + 4000 + Math.random() * 4000 });
+}
+function tickFires() {
+  for (const [key, f] of fires) {
+    const w = W(f.dim);
+    if (w.getBlock(f.x, f.y, f.z) !== B.FIRE) { fires.delete(key); continue; }
+    for (const c of clients.values()) if (c.dim === f.dim && Math.hypot(c.pos.x - f.x - 0.5, c.pos.y - f.y, c.pos.z - f.z - 0.5) < 0.9) hurt(c, 2, 'сгорел в огне');
+    if (Date.now() < f.end) continue;
+    fires.delete(key); setFire(f.dim, f.x, f.y, f.z, B.AIR);
+    if (f.spread > 0) for (const [dx, dy, dz] of [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
+      const x = f.x + dx, y = f.y + dy, z = f.z + dz;
+      if (BURNS().includes(w.getBlock(x, y, z))) ignite(f.dim, x, y, z, f.spread - 1);
+    }
+  }
+}
+
+// инвентарь, рюкзак и сундуки: разделить, выбросить, переложить
+const chestsFile = path.join(path.dirname(PLAYERS_FILE), 'chests.json');
+const chests = readJSON(chestsFile, {}) || {};
+function box(ws, c, parts, reply) {
+  const [, kind = 'inv', act, num] = parts, inv = c.rec.inventory;
+  let store = null;
+  if (kind === 'pack') store = c.rec.pack || (c.rec.pack = Array(27).fill(null));
+  else if (kind !== 'inv') {
+    const [x, y, z] = kind.split(',').map(Number);
+    if (![x, y, z].every(Number.isInteger) || W(c.dim).getBlock(x, y, z) !== B.CHEST || Math.hypot(x - c.pos.x, y - c.pos.y, z - c.pos.z) > 8) return reply('Подойдите к сундуку', 'error');
+    if (protectedFrom(c.key, c.dim, x, y, z)) return reply('Это чужой сундук', 'error');
+    store = chests[`${c.dim}:${kind}`] || (chests[`${c.dim}:${kind}`] = Array(27).fill(null));
+  }
+  const n = inv.hotbar.length, get = (i) => i < n ? inv.hotbar[i] : inv.slots[i - n];
+  const set = (i, v) => { if (i < n) inv.hotbar[i] = v; else inv.slots[i - n] = v; };
+  const all = () => [...inv.hotbar, ...inv.slots], i = Number(num), free = all().findIndex((s) => !s);
+  if (act === 'put' && store) {
+    const sel = c.rec.sel | 0, to = store.findIndex((s) => !s);
+    if (!inv.hotbar[sel] || to < 0) return reply('Возьмите предмет в руку (или место кончилось)', 'error');
+    store[to] = inv.hotbar[sel]; inv.hotbar[sel] = null;
+  } else if (act === 'take' && store?.[i]) {
+    if (free < 0) return reply('Инвентарь полон', 'error');
+    set(free, store[i]); store[i] = null;
+  } else if (act === 'drop' && !store && get(i)) set(i, null);
+  else if (act === 'split' && !store && get(i)?.n > 1) {
+    if (free < 0) return reply('Нет свободной ячейки', 'error');
+    const half = Math.floor(get(i).n / 2);
+    set(free, { ...get(i), n: half }); set(i, { ...get(i), n: get(i).n - half });
+  }
+  if (act) { pushInv(ws, c.rec); scheduleSave(); try { fs.writeFileSync(chestsFile, JSON.stringify(chests)); } catch {} }
+  const rows = (store || all()).map((s, i) => s && { i, id: s.id, n: s.n }).filter(Boolean);
+  send(ws, { t: 'box', kind, rows });
+}
+function eat(ws, c, reply) {
+  const item = c.rec.inventory.hotbar[c.rec.sel | 0];
+  if (!item || (item.id !== 231 && item.id !== 232)) return;
+  if (c.rec.health >= MAX_HEALTH) return reply('Вы не голодны');
+  c.rec.health = Math.min(MAX_HEALTH, c.rec.health + (item.id === 232 ? 8 : 4));
+  if (!c.rec.creative) takeFromInv(c.rec.inventory, item.id, 1);
+  pushInv(ws, c.rec); pushState(c.key); scheduleSave();
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -980,6 +1050,9 @@ function handleCommand(ws, c, text) {
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
     case 'bigtv': bigtv(ws, c, reply); break;
+    case 'box': box(ws, c, parts, reply); break;
+    case 'eat': eat(ws, c, reply); break;
+    case 'ray': { const d = c.dim === 'heaven' ? 'overworld' : 'heaven'; setPlayerDim(c, d, spawnPoint(d)); break; }
     case 'play': {
       if (parts[1] === 'game') { pad(ws, c, ['pad'], reply); break; }
       const near = () => screens.some((q) => q.dim === c.dim && Math.hypot(q.pos[0] - c.pos.x, q.pos[2] - c.pos.z) < 25);
@@ -993,7 +1066,7 @@ function handleCommand(ws, c, text) {
     case 'phone': send(ws, { t: 'device', kind: 'Телефон' }); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk, /bigtv, /play' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
+      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk, /bigtv, /play, /ray' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
       break;
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
@@ -1109,6 +1182,7 @@ wss.on('connection', (ws) => {
         const { x, y, z } = m;
         if (![x, y, z].every(isInt)) return;
         const id = w.getBlock(x, y, z);
+        if (id === B.CHEST && chests[`${c.dim}:${x},${y},${z}`]?.some(Boolean)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Сначала заберите вещи из сундука' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         if (protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужой дом или спавн' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
@@ -1183,7 +1257,8 @@ wss.on('connection', (ws) => {
           if (frame) {
             lightFrame(w, frame, c.dim);
             send(ws, { t: 'chat', sys: true, kind: 'info', text: 'Портал в Ад зажжён!' });
-          }
+          } else if (item === I.FLINT_STEEL && w.getBlock(x, y + 1, z) === B.AIR) ignite(c.dim, x, y + 1, z, 3);
+          else if (item === I.FLINT_STEEL && BURNS().includes(id)) ignite(c.dim, x, y, z, 3);
         }
         break;
       }
@@ -1302,6 +1377,7 @@ wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => (ws.isAliv
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); process.exit(0); });
 
 setInterval(tickScreens, 100);
+setInterval(tickFires, 500);
 buildSpawn(); // после объявления сохранения
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Сервер запущен: http://localhost:${PORT}`);
