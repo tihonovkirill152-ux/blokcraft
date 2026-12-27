@@ -14,7 +14,7 @@ export const I = {
   GOLD_HELM: 204, GOLD_CHEST: 205, GOLD_LEGS: 206, GOLD_BOOTS: 207,
   DIA_HELM: 208, DIA_CHEST: 209, DIA_LEGS: 210, DIA_BOOTS: 211,
   NETH_HELM: 212, NETH_CHEST: 213, NETH_LEGS: 214, NETH_BOOTS: 215,
-  STEEL_SWORD: 216, PISTOL: 217, MOD_IRON_CHEST: 218,
+  STEEL_SWORD: 216, PISTOL: 217, MOD_IRON_CHEST: 218, BULLET: 219, EGG_PIG: 220, EGG_COW: 221, EGG_SHEEP: 222,
 };
 
 export const DIMS = {
@@ -129,7 +129,10 @@ export function stack(id, n = 1, dur) {
   return st;
 }
 
+Object.assign(ITEMS, { [I.BULLET]: { name: 'Пули' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' } });
+
 export const GIVEABLE = [
+  I.BULLET, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
   I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD,
   I.STONE_PICK, I.STONE_AXE, I.STONE_SHOVEL, I.STONE_SWORD,
   I.IRON_PICK, I.IRON_AXE, I.IRON_SHOVEL, I.IRON_SWORD,
@@ -145,6 +148,7 @@ export const GIVEABLE = [
 ];
 
 export const ITEM_ALIASES = {
+  bullet: I.BULLET, egg_pig: I.EGG_PIG, egg_cow: I.EGG_COW, egg_sheep: I.EGG_SHEEP, gun_rifle: 223,
   sword_steel: I.STEEL_SWORD, gun_pistol: I.PISTOL, chest_iron: I.MOD_IRON_CHEST,
   wood_pick: I.WOOD_PICK, wooden_pickaxe: I.WOOD_PICK, деревянная_кирка: I.WOOD_PICK, кирка: I.WOOD_PICK,
   wood_axe: I.WOOD_AXE, топор: I.WOOD_AXE, wood_shovel: I.WOOD_SHOVEL, лопата: I.WOOD_SHOVEL, wood_sword: I.WOOD_SWORD, меч: I.WOOD_SWORD,
@@ -616,7 +620,7 @@ export const CREATIVE_TABS = [
   { id: 'blocks', name: 'Блоки', ids: PLACEABLE },
   { id: 'tools', name: 'Инструменты', ids: TOOLS },
   { id: 'armor', name: 'Броня', ids: ARMORS },
-  { id: 'items', name: 'Предметы', ids: [I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
+  { id: 'items', name: 'Предметы', ids: [I.BULLET, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
 ];
 
 export function registerModItems(definitions) {
@@ -650,7 +654,7 @@ export function registerModItems(definitions) {
       };
       TOOLS.push(mod.gameId);
       if (mod.type === 'melee') ITEM_ALIASES.steel_sword = mod.gameId;
-      else ITEM_ALIASES.pistol = mod.gameId;
+      else if (mod.id === 'gun_pistol') ITEM_ALIASES.pistol = mod.gameId;
     } else {
       const armorSlot = SLOT_NAMES.indexOf(mod.slot);
       if (armorSlot < 0 || !bounded(mod.defense, 20) ||
