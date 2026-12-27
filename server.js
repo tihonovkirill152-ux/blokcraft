@@ -320,11 +320,23 @@ function attackPlayer(ws, c, w) {
   const weapon = item && ITEMS[item.id];
   if (!weapon?.damage || !weapon.range) return;
   const now = Date.now();
-  if (now - (c.lastAttack || 0) < 450) return;
+  if (now - (c.lastAttack || 0) < (item.id === 224 ? 110 : item.id === 225 ? 1500 : 450)) return;
   c.lastAttack = now;
-  if (weapon.weapon === 'ranged' && !c.rec.creative) {
-    if (countOf(c.rec.inventory, I.BULLET) < 1) return send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Нет пуль! Напишите /buy bullet' });
-    takeFromInv(c.rec.inventory, I.BULLET, 1); pushInv(ws, c.rec); scheduleSave();
+  let ammoText = '';
+  if (weapon.weapon === 'ranged') {
+    const [ammo, size, reload] = AMMO[item.id] || AMMO[I.PISTOL];
+    const mag = c.rec.mag || (c.rec.mag = {});
+    const fill = () => {
+      const n = c.rec.creative ? size : Math.min(size, countOf(c.rec.inventory, ammo));
+      if (n && !c.rec.creative) { takeFromInv(c.rec.inventory, ammo, n); pushInv(ws, c.rec); }
+      mag[item.id] = n;
+    };
+    if (!mag[item.id]) fill();
+    if (!mag[item.id]) return send(ws, { t: 'chat', sys: true, kind: 'error', text: `Нет патронов! ${itemName(ammo)}: купите в /buy` });
+    mag[item.id]--;
+    if (!mag[item.id]) { fill(); c.lastAttack = now + reload; }
+    ammoText = `Магазин: ${mag[item.id]}/${size}` + (c.rec.creative ? '' : ` · запас ${countOf(c.rec.inventory, ammo)}`);
+    scheduleSave();
   }
 
   const pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, c.pos.rx));
@@ -354,10 +366,16 @@ function attackPlayer(ws, c, w) {
     animals.splice(animals.indexOf(prey), 1);
     c.rec.coins += 5; scheduleSave(); pushState(c.key);
   }
-  const hit = !!(nearest && hurt(nearest, weapon.damage, `от игрока ${c.rec.nick}`));
+  const boom = item.id === 225;
+  if (boom) explode(w, c, {
+    x: origin.x + direction.x * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
+    y: origin.y + direction.y * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
+    z: origin.z + direction.z * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
+  });
+  const hit = !!(nearest && !boom && hurt(nearest, weapon.damage, `от игрока ${c.rec.nick}`));
   const distance = nearest || prey ? nearestDistance : shotDistance;
-  send(ws, {
-    t: 'shot',
+  broadcast({
+    t: 'shot', boom, by: c.id, ammoText,
     from: origin,
     to: {
       x: origin.x + direction.x * distance,
@@ -365,7 +383,7 @@ function attackPlayer(ws, c, w) {
       z: origin.z + direction.z * distance,
     },
     hit,
-  });
+  }, null, c.dim);
   if (!hit) return;
   if (weapon.dur) {
     wearItem(c.rec.inventory, item.id, 1);
@@ -664,7 +682,23 @@ setInterval(() => {
   for (const dim of dims) broadcast({ t: 'mobs', dim, list: animals.filter((a) => a.dim === dim).map((a) => [a.id, a.type, a.x, a.y, a.z, a.ry]) }, null, dim);
 }, 200);
 
-const SHOP = { bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+// взрыв 9×9×9: бедрок и жидкости остаются
+function explode(w, c, p) {
+  const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
+  for (let x = bx - 4; x <= bx + 4; x++) for (let y = Math.max(1, by - 4); y <= Math.min(HEIGHT - 1, by + 4); y++) for (let z = bz - 4; z <= bz + 4; z++) {
+    if (!worldContains(c.dim, x, z)) continue;
+    const id = w.getBlock(x, y, z), d = BLOCKS[id];
+    if (id === B.AIR || d?.unbreakable || d?.liquid) continue;
+    w.setBlock(x, y, z, B.AIR);
+    broadcast({ t: 'block', dim: c.dim, x, y, z, id: B.AIR }, null, c.dim);
+  }
+  const near = (q) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < 6;
+  for (const t of clients.values()) if (t !== c && t.dim === c.dim && t.rec.health > 0 && near(t.pos)) hurt(t, 100, `от взрыва игрока ${c.rec.nick}`);
+  for (let i = animals.length - 1; i >= 0; i--) if (animals[i].dim === c.dim && near(animals[i])) animals.splice(i, 1);
+}
+// оружие: [патроны, размер магазина, перезарядка мс]
+const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
+const SHOP = { ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 function buy(c, name, reply) {
   if (!Object.hasOwn(SHOP, name)) return reply('Магазин: ' + Object.entries(SHOP).map(([k, v]) => `/buy ${k} — ${v[2]} монет`).join(', '));
   const [id, n, price] = SHOP[name];
