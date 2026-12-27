@@ -779,7 +779,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { phone: [234, 1, 150], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1037,6 +1037,34 @@ function eat(ws, c, reply) {
   pushInv(ws, c.rec); pushState(c.key); scheduleSave();
 }
 
+// админ абьюз: пока идёт, каждые 5 минут все игроки получают награды
+let abuseTimer = null;
+function giveRewards() {
+  for (const [ws, c] of clients) {
+    if (!c?.rec) continue;
+    const [id, n] = [[I.DIAMOND, 3], [I.GOLD_INGOT, 8], [232, 5], [I.BULLET, 32]][Math.floor(Math.random() * 4)];
+    c.rec.coins += 500; addInv(c.rec, id, n); pushInv(ws, c.rec); pushState(c.key);
+  }
+  sysChat('🎁 Админ абьюз: всем по 500 монет и подарок!', 'info');
+  scheduleSave();
+}
+function abuse(c, parts, reply) {
+  if (!c.rec.owner) return reply('Только владелец', 'error');
+  const min = Number(parts[1]);
+  if (parts[1] !== 'stop' && !(Number.isInteger(min) && min >= 1 && min <= 180)) return reply('Укажите минуты от 1 до 180', 'error');
+  clearInterval(abuseTimer); abuseTimer = null;
+  if (parts[1] === 'stop') return sysChat('Админ абьюз окончен', 'info');
+  const end = Date.now() + min * 60000;
+  sysChat(`🔥 Админ абьюз на ${min} мин! Награды каждые 5 минут`, 'info');
+  giveRewards();
+  let next = Date.now() + 300000;
+  abuseTimer = setInterval(() => {
+    const now = Date.now();
+    if (now >= next && next <= end) { giveRewards(); next += 300000; }
+    if (now >= end) { clearInterval(abuseTimer); abuseTimer = null; sysChat('Админ абьюз окончен', 'info'); }
+  }, 1000);
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1063,7 +1091,8 @@ function handleCommand(ws, c, text) {
       break;
     }
     case 'pad': pad(ws, c, parts, reply); break;
-    case 'phone': send(ws, { t: 'device', kind: 'Телефон' }); break;
+    case 'phone': reply('Телефон: купите в /buy или возьмите в креативе, затем нажмите ■ с ним в руке'); break;
+    case 'abuse': abuse(c, parts, reply); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь':
       reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk, /bigtv, /play, /ray' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
