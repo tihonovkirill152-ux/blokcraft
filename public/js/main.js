@@ -652,6 +652,88 @@ function runGame(url) {
   f.style.cssText = 'display:block;width:100%;height:calc(100% - 44px);border:0;background:#fff';
   box.append(close, f);
 }
+const skins = new Map();
+function applySkin(id) {
+  const r = remotes.get(id), v = skins.get(id);
+  if (!r || !v) return;
+  const av = r.av;
+  if (v.startsWith('c:')) {
+    const [shirt, pants] = v.slice(2).split(',').map((h) => parseInt(h, 16));
+    av.shirtColor = shirt; av.pantsColor = pants;
+    for (const [m, c] of [[av.body, shirt], [av.legL, pants], [av.legR, pants]]) m.material.color?.setHex(c);
+    return;
+  }
+  const img = new Image();
+  img.onload = () => {
+    const part = (mesh, u, v0, w, h, d) => {
+      const face = (x, y, fw, fh) => {
+        const c = document.createElement('canvas'); c.width = fw; c.height = fh;
+        c.getContext('2d').drawImage(img, x, y, fw, fh, 0, 0, fw, fh);
+        const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.MeshLambertMaterial({ map: t });
+      };
+      mesh.material = [face(u, v0 + d, d, h), face(u + d + w, v0 + d, d, h), face(u + d, v0, w, d), face(u + d + w, v0, w, d), face(u + 2 * d + w, v0 + d, w, h), face(u + d, v0 + d, w, h)];
+    };
+    part(av.head, 0, 0, 8, 8, 8); part(av.body, 16, 16, 8, 12, 4);
+    for (const m of [av.armL, av.armR]) part(m, 40, 16, 4, 12, 4);
+    for (const m of [av.legL, av.legR]) part(m, 0, 16, 4, 12, 4);
+  };
+  img.src = v;
+}
+function sendSkin() { send({ t: 'skin', skin: localStorage.getItem('bc_skin') || '' }); }
+function skinSetup() {
+  if (!$('skinBtn')) {
+    const b = document.createElement('button');
+    b.id = 'skinBtn'; b.textContent = '👕';
+    b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:22px;padding:8px 12px';
+    b.onclick = skinMenu; document.body.appendChild(b);
+  }
+  sendSkin();
+  if (!localStorage.getItem('bc_skin')) skinMenu();
+}
+function skinMenu() {
+  market('Выберите скин', []);
+  const box = $('market');
+  box.lastChild.textContent = 'Готовые или свой PNG 64×64 из приложения для скинов. Сменить можно кнопкой 👕.';
+  const choose = (v) => { localStorage.setItem('bc_skin', v); sendSkin(); closeUI(); toast('Скин выбран, его видят другие игроки'); };
+  for (const [name, v] of [['Стив-строитель', 'c:2aa198,2b3a8c'], ['Военный', 'c:4b5320,3b3a22'], ['Ниндзя', 'c:222222,111111'], ['Красный', 'c:c62828,333333'], ['Розовый', 'c:ec6fa9,7a3b8f'], ['Золотой', 'c:e0b020,8a6510']]) {
+    const b = document.createElement('button'); b.textContent = name; b.onclick = () => choose(v);
+    b.style.cssText = 'padding:10px 14px;margin:4px;font-size:16px'; box.appendChild(b);
+  }
+  const file = document.createElement('input');
+  file.type = 'file'; file.accept = 'image/png'; file.style.cssText = 'display:block;margin:10px 0';
+  file.onchange = () => {
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(img.src);
+      if (img.width !== 64 || (img.height !== 64 && img.height !== 32)) return toast('Нужна картинка скина 64×64');
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      c.getContext('2d').drawImage(img, 0, 0);
+      choose(c.toDataURL('image/png'));
+    };
+    img.src = URL.createObjectURL(file.files[0]);
+  };
+  box.appendChild(file);
+}
+const zombieMeshes = new Map();
+const zGeo = new THREE.BoxGeometry(1, 1, 1);
+const zMats = [0x4f8a3c, 0x2e7d8c, 0x2b2f6b].map((color) => new THREE.MeshLambertMaterial({ color }));
+function drawZombies(list) {
+  const alive = new Set();
+  for (const [id, x, y, z, ry] of list) {
+    alive.add(id);
+    let g = zombieMeshes.get(id);
+    if (!g) {
+      g = new THREE.Group();
+      for (const [w, h, d, m, px, py, pz] of [[0.5, 0.5, 0.5, 0, 0, 1.75, 0], [0.5, 0.75, 0.25, 1, 0, 1.12, 0], [0.22, 0.22, 0.7, 0, -0.36, 1.35, -0.3], [0.22, 0.22, 0.7, 0, 0.36, 1.35, -0.3], [0.24, 0.75, 0.25, 2, -0.13, 0.37, 0], [0.24, 0.75, 0.25, 2, 0.13, 0.37, 0]]) {
+        const part = new THREE.Mesh(zGeo, zMats[m]); part.scale.set(w, h, d); part.position.set(px, py, pz); g.add(part);
+      }
+      scene.add(g); zombieMeshes.set(id, g);
+    }
+    g.position.set(x, y, z); g.rotation.y = ry; g.visible = currentDim === 'overworld';
+  }
+  for (const [id, g] of zombieMeshes) if (!alive.has(id) || currentDim !== 'overworld') { scene.remove(g); zombieMeshes.delete(id); }
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -756,7 +838,7 @@ function updateHand() {
 
 // ======================= Ломание/установка =======================
 let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, attackCooldown = 0, placeCooldown = 0;
-function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id)); }
+function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id) / (countOf(bag, 243) ? 2 : 1)); }
 
 function doBreak(t) {
   if (BLOCKS[t.id].unbreakable && !creative()) return;
@@ -902,15 +984,15 @@ function makeAvatar(info) {
 function applyAvatarArmor(av, armor) {
   if (!av) return;
   const [h, c, l, b] = armor || [0, 0, 0, 0];
-  if (c && ITEMS[c]?.color != null) av.body.material.color.setHex(ITEMS[c].color);
-  else av.body.material.color.setHex(av.shirtColor);
-  if (l && ITEMS[l]?.color != null) { av.legL.material.color.setHex(ITEMS[l].color); av.legR.material.color.setHex(ITEMS[l].color); }
-  else { av.legL.material.color.setHex(av.pantsColor); av.legR.material.color.setHex(av.pantsColor); }
+  if (c && ITEMS[c]?.color != null) av.body.material.color?.setHex(ITEMS[c].color);
+  else av.body.material.color?.setHex(av.shirtColor);
+  if (l && ITEMS[l]?.color != null) { av.legL.material.color?.setHex(ITEMS[l].color); av.legR.material.color?.setHex(ITEMS[l].color); }
+  else { av.legL.material.color?.setHex(av.pantsColor); av.legR.material.color?.setHex(av.pantsColor); }
   if (h && ITEMS[h]?.color != null) { av.helm.visible = true; av.helmMat.color.setHex(ITEMS[h].color); }
   else av.helm.visible = false;
   if (b && ITEMS[b]?.color != null) {
     av.bootL.visible = av.bootR.visible = true;
-    av.bootL.material.color.setHex(ITEMS[b].color); av.bootR.material.color.setHex(ITEMS[b].color);
+    av.bootL.material.color?.setHex(ITEMS[b].color); av.bootR.material.color?.setHex(ITEMS[b].color);
   } else av.bootL.visible = av.bootR.visible = false;
 }
 if (!scene.userData.lights) {
@@ -924,6 +1006,7 @@ function addRemote(info) {
   const r = { ...info, av, target: { x: info.pos.x, y: info.pos.y, z: info.pos.z, ry: info.pos.ry || 0, rx: info.pos.rx || 0 }, moving: false };
   av.group.position.set(r.target.x, r.target.y, r.target.z);
   remotes.set(info.id, r);
+  applySkin(info.id);
 }
 function removeRemote(id) {
   const r = remotes.get(id); if (!r) return;
@@ -1156,7 +1239,7 @@ function renderAdmin() {
   if (!$('abuseForm')) {
     const f = document.createElement('div');
     f.id = 'abuseForm';
-    f.innerHTML = '<b>Админ абьюз</b><br><input type="number" min="1" max="180" placeholder="На сколько минут"> <button>Запустить</button> <button>Стоп</button>';
+    f.innerHTML = '<b>Админ абьюз</b><br><input type="number" min="1" max="999" placeholder="На сколько часов"> <button>Запустить</button> <button>Стоп</button>';
     f.onkeydown = (e) => e.stopPropagation();
     const time = f.querySelector('input'), [start, stop] = f.querySelectorAll('button');
     time.style.cssText = 'width:45%;padding:8px';
@@ -1374,7 +1457,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': setTimeout(skinSetup, 500); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
@@ -1396,6 +1479,8 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'skin': skins.set(m.id, m.skin); applySkin(m.id); break;
+    case 'zombies': drawZombies(m.list); break;
     case 'box': storage(m); break;
     case 'screen': drawScreen(m); break;
     case 'pad': gamepad(m); break;
