@@ -434,6 +434,47 @@ function phoneButton() {
   b.onclick = () => device('Телефон');
   document.body.appendChild(b);
 }
+const tvs = new Map();
+function drawScreen(m) {
+  let s = tvs.get(m.id);
+  if (!s) {
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 200;
+    const tex = new THREE.CanvasTexture(canvas);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), new THREE.MeshBasicMaterial({ map: tex, fog: false }));
+    mesh.position.set(...m.pos); mesh.rotation.y = m.rot; scene.add(mesh);
+    tvs.set(m.id, s = { canvas, tex, mesh });
+  }
+  clearTimeout(s.timer); // экран исчезает, если сервер перестал о нём сообщать
+  s.timer = setTimeout(() => { scene.remove(s.mesh); s.tex.dispose(); tvs.delete(m.id); }, 3000);
+  const g = s.canvas.getContext('2d');
+  g.fillStyle = '#05101f'; g.fillRect(0, 0, 320, 200);
+  g.fillStyle = '#fff'; g.font = '24px monospace'; g.textAlign = 'center';
+  g.fillText(`${m.score[0]} : ${m.score[1]}`, 160, 28);
+  g.fillRect(8, m.p[0] * 200 - 24, 8, 48); g.fillRect(304, m.p[1] * 200 - 24, 8, 48);
+  g.fillRect(m.ball[0] * 320 - 5, m.ball[1] * 200 - 5, 10, 10);
+  if (!m.active) g.fillText('Нажмите, чтобы играть', 160, 170);
+  s.tex.needsUpdate = true;
+}
+function gamepad(m) {
+  $('gamepad')?.remove();
+  const box = document.createElement('div');
+  box.id = 'gamepad';
+  box.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:90;display:flex;gap:12px;touch-action:none';
+  for (const ev of ['touchstart', 'touchmove', 'mousedown']) box.addEventListener(ev, (e) => e.stopPropagation());
+  const pad = (v) => send({ t: 'chat', text: `/pad ${m.id} ${v}` });
+  for (const [label, v] of [['▲', -1], ['▼', 1], ['✖', 'leave']]) {
+    const b = document.createElement('button'); b.textContent = label;
+    b.style.cssText = 'font-size:30px;padding:14px 22px;user-select:none';
+    if (v === 'leave') b.onclick = () => { pad(v); box.remove(); };
+    else {
+      b.onpointerdown = (e) => { e.stopPropagation(); pad(v); };
+      b.onpointerup = b.onpointercancel = b.onpointerleave = () => pad(0);
+    }
+    box.appendChild(b);
+  }
+  document.body.appendChild(box);
+  toast(m.side ? 'Вы играете справа' : 'Вы играете слева');
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -546,7 +587,8 @@ function doBreak(t) {
   swing = 1;
 }
 function doPlace(t) {
-  if (t.id === 38 || t.id === 39) { device(t.id === 38 ? 'Телевизор' : 'Компьютер'); placeCooldown = 0.6; return; }
+  if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (t.id === 39) { device('Компьютер'); placeCooldown = 0.6; return; }
   if (t.id === B.FURNACE) { send({ t: 'chat', text: '/furnace' }); placeCooldown = 0.6; return; }
   const id = heldId();
   if (t.id === B.CRAFTING_TABLE || t.id === B.PORTAL || t.id === B.END_PORTAL || ITEMS[id] || !PLACEABLE.includes(id)) {
@@ -1147,8 +1189,10 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'screen': drawScreen(m); break;
+    case 'pad': gamepad(m); break;
     case 'device': device(m.kind); break;
-    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
+    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ['🎮 Приставка с экраном 8×5 — 500 🪙', 'Поставить', '/bigtv'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
     case 'ayk': market(`Аукцион · у вас ${m.coins} 🪙`, m.lots.map((l) => [`${itemName(l.id)} ×${l.n} — ${l.price} 🪙 (${l.seller})`, l.mine ? 'Снять' : 'Купить', `/ayk ${l.mine ? 'cancel' : 'buy'} ${l.uid}`]), true); break;
     case 'mobs': showMobs(m); break;
     case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
