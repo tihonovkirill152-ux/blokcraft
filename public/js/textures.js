@@ -124,6 +124,19 @@ T[31] = ore([250, 210, 60], [255, 245, 150], [190, 140, 30]);
 T[9] = paint((x, y, r) => { const row = y >> 2, seam = (row * 5 + 3) % 16; if (y % 4 === 3 || x === seam) return rgb(104, 80, 46);
   return jitter(y % 4 === 0 ? rgb(184, 150, 94) : rgb(162, 130, 78), r, 10); }, 106);
 
+// телевизор: тонкая рамка, экран с картинкой и подставка
+T[44] = paint((x, y) => (y >= 12 ? (y === 12 && x > 6 && x < 9) || (y === 13 && x > 3 && x < 12) ? rgb(150, 150, 155) : rgb(45, 45, 50)
+  : x < 1 || x > 14 || y < 1 || y > 10 ? rgb(10, 10, 12) : y > 7 ? rgb(60, 170, 70) : Math.hypot(x - 11, y - 3) < 2 ? rgb(255, 225, 60) : rgb(90, 180, 245)), 110);
+// компьютер: монитор с окнами и клавиатура
+T[46] = paint((x, y) => (y > 11 ? (y > 12 && x > 1 && x < 14 ? (x + y) % 2 ? rgb(230, 230, 230) : rgb(150, 150, 155) : rgb(60, 60, 66))
+  : x < 1 || x > 14 || y < 1 || y > 10 ? rgb(190, 190, 195) : y === 10 ? rgb(30, 40, 90) : x > 3 && x < 11 && y > 2 && y < 8 ? (y === 3 ? rgb(40, 110, 220) : rgb(245, 245, 245)) : rgb(40, 150, 170)), 111);
+T[47] = paint((x, y, r) => { const h = 4 + Math.abs(((x * 5) % 11) - 5) + r() * 3;
+  return y < h ? rgb(0, 0, 0, 0) : y > 12 ? rgb(255, 235, 90) : y > 8 ? rgb(255, 150, 20) : rgb(220, 60, 15); }, 112);
+
+T[48] = paint((x, y, r) => y < 2 || (y > 7 && y < 10) || x === 2 || x === 3 || ((x === 12 || x === 13) && y > 7) ? jitter(rgb(165, 115, 60), r, 12) : rgb(70, 50, 35), 120);
+T[49] = paint((x, y, r) => (x === 5 || x === 10) && (y === 5 || y === 10) ? rgb(250, 220, 90) : jitter(rgb(140, 60, 160), r, 14), 121);
+T[50] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 || x === 8 ? rgb(80, 52, 28) : (x === 6 || x === 10) && y > 6 && y < 10 ? rgb(215, 215, 220) : jitter(rgb(150, 105, 58), r, 10), 122);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
@@ -211,6 +224,9 @@ export function toolIcon(id) {
   if (egg) { for (let y = 2; y < 14; y++) { const w = y < 4 ? 2 : y < 6 ? 3 : y < 12 ? 4 : 3; for (let x = 8 - w; x < 8 + w; x++) px(ctx, x, y, (x * 3 + y * 5) % 11 ? egg : [70, 60, 60]); } }
   else if (id === 226 || id === 227) { const col = id === 226 ? [60, 160, 70] : [160, 80, 45]; for (const x of [4, 7, 10]) for (let y = 2; y < 14; y++) { px(ctx, x, y, y < 6 ? col : [225, 185, 60]); px(ctx, x + 1, y, y < 6 ? col : [180, 140, 40]); } }
   else if (id === 229) { for (let y = 2; y < 15; y++) for (let x = 2; x < 14; x++) if (!(y < 5 && x > 5 && x < 10) && !(y > 6 && (x < 4 || x > 11))) px(ctx, x, y, [[75, 95, 45], [105, 110, 60], [60, 55, 35]][(x * 7 + y * 3 + (x >> 2)) % 3]); }
+  else if (id === 231) { for (let y = 5; y < 12; y++) for (let x = 2; x < 14; x++) if (!((x < 3 || x > 12) && (y < 6 || y > 10))) px(ctx, x, y, y < 8 ? [205, 140, 60] : [235, 190, 110]); }
+  else if (id === 232) { for (let y = 3; y < 11; y++) for (let x = 6; x < 13; x++) px(ctx, x, y, [150, 75, 35]); for (let i = 2; i < 7; i++) px(ctx, i, 15 - i, [240, 235, 220]); }
+  else if (id === 233) { for (let y = 6; y < 11; y++) for (let x = 1; x < 15; x++) px(ctx, x, y, [210, 40, 40]); for (let y = 3; y < 6; y++) for (let x = 4; x < 12; x++) px(ctx, x, y, [150, 210, 240]); for (const x of [3, 4, 11, 12]) for (const y of [11, 12]) px(ctx, x, y, [30, 30, 30]); }
   else if (id === 230) { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) px(ctx, x, y, [45, 45, 52]); px(ctx, 7, 3, [230, 50, 50]); for (const y of [6, 8, 10, 12]) for (const x of [6, 9]) px(ctx, x, y, [200, 200, 205]); }
   else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }

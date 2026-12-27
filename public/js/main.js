@@ -266,6 +266,7 @@ function physics(dt) {
   P.inWater = fluidSamples.includes(B.WATER) || fluidSamples.includes(B.LAVA);
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
   if (P.inWater && !P.flying) speed *= 0.55;
+  else if (driving && !P.flying) speed *= 2.8; // машина
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
   let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
@@ -418,6 +419,8 @@ function device(kind) {
       const i = field('input', 'Сообщение всем игрокам');
       btn(screen, 'Отправить', () => { if (i.value.trim()) send({ t: 'chat', text: i.value.trim() }); i.value = ''; });
     },
+    '🎒 Рюкзак': () => send({ t: 'chat', text: '/box pack' }),
+    '🗑 Вещи': () => send({ t: 'chat', text: '/box inv' }),
     '🛒 Магазин': () => send({ t: 'chat', text: '/buy' }),
     '⚖️ Аукцион': () => send({ t: 'chat', text: '/ayk' }),
     '🎵 TikTok': () => open('https://www.tiktok.com'),
@@ -527,6 +530,31 @@ function remote() {
     b.style.cssText = 'padding:10px;margin:4px;font-size:16px'; box.appendChild(b);
   }
 }
+let driving = false;
+function storage(m) {
+  const own = m.kind === 'inv';
+  market(own ? 'Инвентарь' : m.kind === 'pack' ? 'Рюкзак' : 'Сундук', []);
+  const box = $('market');
+  box.lastChild.remove();
+  const cmd = (text) => send({ t: 'chat', text: `/box ${m.kind} ${text}` });
+  const btn = (parent, text, fn) => {
+    const b = document.createElement('button'); b.textContent = text; b.onclick = fn;
+    b.style.cssText = 'padding:8px 12px;margin:3px;font-size:15px'; parent.appendChild(b);
+  };
+  if (!own) btn(box, '⬇️ Положить предмет из руки', () => cmd('put'));
+  for (const r of m.rows) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;border-top:1px solid #555';
+    row.append(`${itemName(r.id)} ×${r.n}`);
+    const side = document.createElement('span'); row.appendChild(side);
+    if (!own) btn(side, 'Забрать', () => cmd(`take ${r.i}`));
+    else {
+      if (r.n > 1) btn(side, '✂️ Разделить', () => cmd(`split ${r.i}`));
+      btn(side, '🗑 Выбросить', () => { if (confirm(`Выбросить ${itemName(r.id)} ×${r.n}?`)) cmd(`drop ${r.i}`); });
+    }
+    box.appendChild(row);
+  }
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -551,6 +579,7 @@ function updateNight() {
   const t = (Date.now() / 1000) % 1200;
   const k = currentDim === 'overworld' ? Math.max(0, Math.min(1, (t - 600) / 20, (1200 - t) / 20)) : 0;
   matSolid.color.setScalar(1 - 0.7 * k); matWater.color.setScalar(1 - 0.7 * k);
+  if (currentDim === 'heaven') { scene.background = skyNow.set(0xffe9b8); scene.fog.color.copy(skyNow); return; }
   if (currentDim !== 'overworld') return;
   skyNow.copy(DAY_SKY).lerp(NIGHT_SKY, k);
   scene.background = skyNow; scene.fog.color.copy(skyNow);
@@ -639,6 +668,10 @@ function doBreak(t) {
   swing = 1;
 }
 function doPlace(t) {
+  const held = heldId();
+  if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
+  if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
+  if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
   if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
   if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
   if (t.id === 39) { device('Компьютер'); placeCooldown = 0.6; return; }
@@ -1242,6 +1275,7 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'box': storage(m); break;
     case 'screen': drawScreen(m); break;
     case 'pad': gamepad(m); break;
     case 'device': device(m.kind); break;

@@ -12,7 +12,7 @@ export const B = {
   NETHERRACK: 19, SOUL_SAND: 20, GLOWSTONE: 21, LAVA: 22, NETHER_BRICK: 23,
   END_STONE: 24, OBSIDIAN: 25, PORTAL: 26, END_PORTAL: 27,
   CRAFTING_TABLE: 28, GOLD_ORE: 29, ANCIENT_DEBRIS: 30, NETHERITE_BLOCK: 31,
-  BED: 32, CHEST: 33, FURNACE: 34, BOOKSHELF: 35, DESK: 36, LAMP: 37,
+  FIRE: 40, CHAIR: 41, POUF: 42, WARDROBE: 43, BED: 32, CHEST: 33, FURNACE: 34, BOOKSHELF: 35, DESK: 36, LAMP: 37,
 };
 
 // tex: [верх, низ, бок] — индексы тайлов в атласе
@@ -58,8 +58,12 @@ export const BLOCKS = [
   { name: 'Лампа', solid: true, tex: [43, 43, 43], hardness: 0.5, emit: true },
   { name: 'Телевизор', solid: true, tex: [45, 45, 44], hardness: 1, tool: 'pickaxe' },
   { name: 'Компьютер', solid: true, tex: [45, 45, 46], hardness: 1, tool: 'pickaxe' },
+  { name: 'Огонь', solid: false, transparent: true, emit: true, tex: [47, 47, 47], hardness: 0, drop: 0 },
+  { name: 'Стул', solid: true, tex: [8, 8, 48], hardness: 1, tool: 'axe' },
+  { name: 'Пуфик', solid: true, tex: [49, 49, 49], hardness: 0.5 },
+  { name: 'Шкаф', solid: true, tex: [8, 8, 50], hardness: 2, tool: 'axe' },
 ];
-export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39];
+export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43];
 
 function mulberry(a) {
   return function () {
@@ -292,6 +296,19 @@ export function createGenerator(seed, dim = 'overworld') {
       return data;
     }
 
+    if (dim === 'heaven') { // Рай: зелёные острова на облаках, золотые колонны
+      const cc = WORLD_SIZE / 2;
+      for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
+        const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
+        const land = Math.hypot(x - cc, z - cc) < 24 || Math.sin(x * 0.11) + Math.sin(z * 0.13) > 0.7;
+        const cloud = Math.sin(x * 0.23 + 2) + Math.sin(z * 0.19) > 0.9;
+        const pillar = land && x % 12 === 0 && z % 12 === 0;
+        if (land) { for (let y = 27; y < 30; y++) data[idx(lx, y, lz)] = B.WOOL; data[idx(lx, 30, lz)] = B.GRASS; }
+        else if (cloud) data[idx(lx, 28, lz)] = B.WOOL;
+        if (pillar) { for (let y = 31; y < 36; y++) data[idx(lx, y, lz)] = B.GOLD_BLOCK ?? B.GLASS; data[idx(lx, 36, lz)] = B.LAMP; }
+      }
+      return data;
+    }
     if (dim === 'end') {
       const cc = WORLD_SIZE / 2;
       for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
