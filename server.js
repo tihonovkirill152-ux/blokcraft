@@ -550,6 +550,8 @@ function adminAction(actorKey, action, targetName, value) {
   const tKey = String(targetName || '').toLowerCase();
   const target = players[tKey];
   if (!target) return { ok: false, error: 'Игрок не найден: ' + targetName };
+  if (actor.until?.admin && action === 'admin') return { ok: false, error: 'Временный админ не может раздавать права' };
+  if (target.until) delete target.until[action];
   let text;
   switch (action) {
     case 'coins': {
@@ -623,6 +625,28 @@ function makeOwner(rec) {
 const PROMO_FILE = path.join(DATA_DIR, 'promos.json');
 const promos = readJSON(PROMO_FILE, {});
 
+function parseReward(v) {
+  const s = String(v).trim().toLowerCase().replace(/ё/g, 'е');
+  let m;
+  if ((m = s.match(/^(\d+)( монет[а-я]*)?$/))) return +m[1] > 0 && +m[1] <= 1e9 ? { coins: +m[1] } : null;
+  if ((m = s.match(/^(админ[а-я]*|креатив|полет)( на)?( (\d{1,5}))?( мин[а-я]*)?$/)))
+    return { right: m[1].startsWith('админ') ? 'admin' : m[1] === 'креатив' ? 'creative' : 'flight', min: +m[4] || 30 };
+  m = s.match(/^(.+?)( (\d{1,3}))?$/);
+  if (!m) return null;
+  let id = parseItem(m[1]);
+  if (!Number.isInteger(id)) id = GIVEABLE.find((i) => itemName(i).toLowerCase().replace(/ё/g, 'е') === m[1]);
+  return GIVEABLE.includes(id) ? { id, n: +m[3] || 1 } : null;
+}
+// временные награды из промокодов заканчиваются сами
+setInterval(() => {
+  for (const [key, p] of Object.entries(players)) for (const [right, end] of Object.entries(p.until || {})) {
+    if (Date.now() < end) continue;
+    delete p.until[right];
+    if (!p.owner) p[right] = false;
+    scheduleSave(); pushState(key);
+  }
+}, 5000);
+
 function ownerCommand(ws, c, cmd, parts, reply) {
   const nick = String(parts[1] || '').toLowerCase();
   if (cmd === 'promo') {
@@ -634,9 +658,9 @@ function ownerCommand(ws, c, cmd, parts, reply) {
       if (!/^[A-ZА-ЯЁ0-9]{3,20}$/.test(code)) return reply('Код: 3–20 букв или цифр', 'error');
       if (sub === 'delete') delete promos[code];
       else {
-        const coins = Math.trunc(Number(parts[3]));
-        if (!(coins > 0 && coins <= 1e9)) return reply('/promo create КОД МОНЕТЫ', 'error');
-        promos[code] = coins;
+        const reward = parts.slice(3).join(' ');
+        if (!parseReward(reward)) return reply('Награда: «100 монет», «админ 30 минут», «креатив 10 минут», «полет 10 минут» или «алмаз 5»', 'error');
+        promos[code] = reward;
       }
       writeJSONAtomic(PROMO_FILE, promos);
       return reply(`Готово: ${code}`);
@@ -646,9 +670,16 @@ function ownerCommand(ws, c, cmd, parts, reply) {
     c.rec.promos ||= [];
     if (c.rec.promos.includes(code)) return reply('Вы уже использовали этот код', 'error');
     c.rec.promos.push(code);
-    c.rec.coins += promos[code];
-    scheduleSave(); pushState(c.key);
-    return reply(`Получено монет: ${promos[code]}`);
+    const r = parseReward(promos[code]);
+    if (!r) return reply('Промокод настроен неверно', 'error');
+    if (r.coins) c.rec.coins += r.coins;
+    else if (r.id != null) addInv(c.rec, r.id, r.n);
+    else if (!c.rec[r.right] || c.rec.until?.[r.right]) { // постоянные права не укорачиваем
+      c.rec[r.right] = true;
+      (c.rec.until ||= {})[r.right] = Date.now() + r.min * 60000;
+    }
+    scheduleSave(); pushInv(ws, c.rec); pushState(c.key);
+    return reply(`Получено: ${promos[code]}`);
   }
   if (!c.rec.owner) return reply('Только для владельца', 'error');
   const found = findOnline(nick);
