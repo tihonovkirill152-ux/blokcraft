@@ -6,7 +6,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells } from './public/js/worldgen.js';
+import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells, SEA } from './public/js/worldgen.js';
 import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, registerModItems, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -112,7 +112,55 @@ const worlds = {
 };
 const W = (dim) => worlds[dim] || worlds.overworld;
 
+// спавн: площадь 41×41 и отель на 4 этажа, строится при запуске сервера
+const MID = Math.floor(WORLD_SIZE / 2);
+const GROUND = Math.min(30, Math.max(SEA + 1, createGenerator(overSeed, 'overworld').heightAt(MID, MID)));
+const SPAWN = { x: MID - 20, z: MID - 20, s: 41, y: GROUND - 3, h: 64 - GROUND + 3 };
+function buildSpawn() {
+  const w = W('overworld');
+  const set = (x, y, z, id) => { if (w.getBlock(x, y, z) !== id) w.setBlock(x, y, z, id); };
+  const g = GROUND;
+  // площадь
+  for (let x = -20; x <= 20; x++) for (let z = -20; z <= 20; z++) {
+    for (let y = g - 3; y < g; y++) set(MID + x, y, MID + z, B.STONE);
+    set(MID + x, g, MID + z, Math.abs(x) <= 2 || Math.max(Math.abs(x), Math.abs(z)) === 20 ? B.BRICK : B.COBBLE);
+    for (let y = g + 1; y < Math.min(64, g + 26); y++) set(MID + x, y, MID + z, B.AIR);
+  }
+  // фонари
+  for (const x of [-18, -6, 6, 18]) for (const z of [-2, 18]) {
+    for (let y = 1; y <= 3; y++) set(MID + x, g + y, MID + z, B.LOG);
+    set(MID + x, g + 4, MID + z, B.LAMP);
+  }
+  // отель 21×13
+  const x0 = MID - 10, z0 = MID - 19, W0 = 21, D = 13;
+  const at = (x, y, z, id) => set(x0 + x, g + y, z0 + z, id);
+  for (let f = 0; f < 4; f++) {
+    const b = f * 5;
+    for (let x = 0; x < W0; x++) for (let z = 0; z < D; z++) {
+      at(x, b, z, B.PLANKS);
+      const wx = x === 0 || x === W0 - 1, wz = z === 0 || z === D - 1;
+      for (let y = 1; y <= 4; y++) if (wx || wz) at(x, b + y, z, wx && wz ? B.LOG : (y === 2 || y === 3) && (x + z) % 4 >= 2 ? B.GLASS : B.BRICK);
+    }
+    // номера
+    for (let z = 1; z <= 5; z++) for (const x of [5, 10, 15]) for (let y = 1; y <= 4; y++) at(x, b + y, z, B.PLANKS);
+    for (const x of [6, 11]) { at(x, b + 1, 1, B.BED); at(x + 3, b + 1, 1, B.DESK); at(x + 3, b + 2, 1, B.LAMP); }
+    for (const x of [4, 10, 16]) at(x, b + 4, 9, B.LAMP);
+  }
+  for (let x = 0; x < W0; x++) for (let z = 0; z < D; z++) at(x, 20, z, B.BRICK);
+  // лестницы: по очереди слева и справа
+  for (let f = 0; f < 3; f++) {
+    const b = f * 5, xs = f % 2 ? [W0 - 3, W0 - 2] : [1, 2];
+    for (const x of xs) {
+      for (let z = 2; z <= 5; z++) at(x, b + 5, z, B.AIR);
+      for (let i = 1; i <= 5; i++) at(x, b + i, i + 1, B.PLANKS);
+    }
+  }
+  // вход
+  for (let x = 9; x <= 11; x++) for (let y = 1; y <= 3; y++) at(x, y, D - 1, B.AIR);
+}
+
 function spawnPoint(dim = 'overworld', spread = 0) {
+  if (dim === 'overworld') return { x: MID + 0.5 + (Math.random() * 2 - 1) * spread, y: GROUND + 1, z: MID + 6.5 };
   const w = W(dim);
   const c = Math.floor(WORLD_SIZE / 2);
   const ox = Math.round((Math.random() * 2 - 1) * spread), oz = Math.round((Math.random() * 2 - 1) * spread);
@@ -719,7 +767,7 @@ function explode(w, c, p) {
   for (let x = bx - 4; x <= bx + 4; x++) for (let y = Math.max(1, by - 4); y <= Math.min(HEIGHT - 1, by + 4); y++) for (let z = bz - 4; z <= bz + 4; z++) {
     if (!worldContains(c.dim, x, z)) continue;
     const id = w.getBlock(x, y, z), d = BLOCKS[id];
-    if (id === B.AIR || d?.unbreakable || d?.liquid || protectedFrom(c.key, c.dim, x, y, z)) continue;
+    if (id === B.AIR || d?.unbreakable || d?.liquid || (c.dim === 'overworld' && inBox(SPAWN, x, y, z)) || protectedFrom(c.key, c.dim, x, y, z)) continue;
     w.setBlock(x, y, z, B.AIR);
     broadcast({ t: 'block', dim: c.dim, x, y, z, id: B.AIR }, null, c.dim);
   }
@@ -777,8 +825,8 @@ function buy(c, name, reply, ws) {
 const HOMES = { hut: ['Хижина', 100, 5, 4], house: ['Дом', 250, 7, 5], villa: ['Особняк', 600, 9, 6] };
 const inBox = (h, x, y, z) => x >= h.x && x < h.x + h.s && z >= h.z && z < h.z + h.s && y >= h.y && y < h.y + h.h;
 // чужой действующий дом защищает блоки от всех, кроме покупателя
-const protectedFrom = (key, dim, x, y, z) => dim === 'overworld' &&
-  Object.entries(players).some(([k, p]) => k !== key && (p.houses || []).some((h) => h.end > Date.now() && inBox(h, x, y, z)));
+const protectedFrom = (key, dim, x, y, z) => dim === 'overworld' && ((inBox(SPAWN, x, y, z) && !players[key]?.admin) ||
+  Object.entries(players).some(([k, p]) => k !== key && (p.houses || []).some((h) => h.end > Date.now() && inBox(h, x, y, z))));
 function house(ws, c, parts, reply) {
   const type = parts[1], days = Number(parts[2]);
   const free = c.rec.admin || c.rec.owner;
@@ -796,7 +844,8 @@ function house(ws, c, parts, reply) {
   };
   const overlap = Object.values(players).some((p) => (p.houses || []).some((o) => o.end > Date.now() &&
     box.x < o.x + o.s && o.x < box.x + s && box.z < o.z + o.s && o.z < box.z + s));
-  if (overlap || box.y < 1 || box.y + h >= HEIGHT || !worldContains(c.dim, box.x, box.z) || !worldContains(c.dim, box.x + s - 1, box.z + s - 1))
+  const onSpawn = box.x < SPAWN.x + SPAWN.s && SPAWN.x < box.x + s && box.z < SPAWN.z + SPAWN.s && SPAWN.z < box.z + s;
+  if (overlap || onSpawn || box.y < 1 || box.y + h >= HEIGHT || !worldContains(c.dim, box.x, box.z) || !worldContains(c.dim, box.x + s - 1, box.z + s - 1))
     return reply('Здесь строить нельзя, отойдите в другое место', 'error');
   const mid = s >> 1;
   for (let dx = 0; dx < s; dx++) for (let dy = 0; dy < h; dy++) for (let dz = 0; dz < s; dz++) {
@@ -961,7 +1010,7 @@ wss.on('connection', (ws) => {
         const { x, y, z } = m;
         if (![x, y, z].every(isInt)) return;
         const id = w.getBlock(x, y, z);
-        if (protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужой дом' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
+        if (protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужой дом или спавн' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
         if (!near || id === B.AIR || def?.liquid || (def?.unbreakable && !c.rec.creative) || !worldContains(c.dim, x, z) || y < 0 || y >= HEIGHT) {
@@ -1153,6 +1202,7 @@ wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => (ws.isAliv
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); process.exit(0); });
 
+buildSpawn(); // после объявления сохранения
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Сервер запущен: http://localhost:${PORT}`);
   console.log(SERVER_PASSWORD ? 'Приватный сервер: вход по паролю (SERVER_PASSWORD)' : 'Открытый сервер: пароль для входа не нужен');
