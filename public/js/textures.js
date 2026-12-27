@@ -103,6 +103,27 @@ T[44] = paint((x, y, r) => edge(x, y) || y > 12 ? rgb(25, 25, 25) : x > 5 && x <
 T[45] = paint((x, y, r) => jitter(rgb(45, 45, 50), r, 8), 48);
 T[46] = paint((x, y, r) => y < 11 && !edge(x, y) ? jitter(rgb(40, 120, 220), r, 10) : y > 12 && x % 2 ? rgb(200, 200, 200) : rgb(35, 35, 40), 49);
 
+// улучшенные текстуры: ограниченная палитра и объёмные пятна, свои, не из Minecraft
+const pal = (list, seed, cell = 1) => { const r = rng(seed), n = 16 / cell, g = Array.from({ length: n * n }, () => list[Math.floor(r() * list.length)]);
+  return paint((x, y) => rgb(...g[Math.floor(y / cell) * n + Math.floor(x / cell)]), seed); };
+T[0] = pal([[94, 157, 52], [106, 170, 60], [82, 141, 45], [118, 181, 70], [94, 157, 52]], 101);
+T[2] = pal([[134, 96, 67], [121, 85, 58], [150, 108, 76], [134, 96, 67], [100, 70, 48]], 102);
+{ const e = rng(103), d = Array.from({ length: 16 }, () => 3 + Math.floor(e() * 3));
+  T[1] = paint((x, y) => y < d[x] ? T[0][y * 16 + x] : y === d[x] ? rgb(96, 68, 46) : T[2][y * 16 + x], 103); }
+{ const s = pal([[127, 127, 127], [127, 127, 127], [116, 116, 116], [138, 138, 138]], 104);
+  T[3] = paint((x, y) => s[y * 16 + ((x >> 1) * 2 + (y % 3)) % 16], 104); }
+T[4] = pal([[219, 207, 142], [228, 217, 156], [208, 195, 130], [219, 207, 142]], 105);
+const ore = (main, light, dark) => { const px0 = T[3].slice();
+  for (const [ox, oy] of [[2, 2], [10, 3], [5, 8], [11, 11], [2, 12]])
+    [[0, 0, light], [1, 0, main], [2, 0, dark], [0, 1, main], [1, 1, main], [2, 1, dark], [1, 2, dark]].forEach(([dx, dy, c]) => { px0[(oy + dy) * 16 + ox + dx] = rgb(...c); });
+  return px0; };
+T[17] = ore([45, 45, 45], [80, 80, 80], [22, 22, 22]);
+T[18] = ore([216, 175, 147], [240, 210, 185], [160, 120, 95]);
+T[19] = ore([80, 225, 220], [200, 255, 250], [35, 150, 160]);
+T[31] = ore([250, 210, 60], [255, 245, 150], [190, 140, 30]);
+T[9] = paint((x, y, r) => { const row = y >> 2, seam = (row * 5 + 3) % 16; if (y % 4 === 3 || x === seam) return rgb(104, 80, 46);
+  return jitter(y % 4 === 0 ? rgb(184, 150, 94) : rgb(162, 130, 78), r, 10); }, 106);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
@@ -251,6 +272,15 @@ export function toolIcon(id) {
     else if (it.tool === 'shovel') headS(ctx, m);
     else if (it.tool === 'sword') headW(ctx, m);
   }
+  // тёмный контур и блик, чтобы значки читались
+  const img = ctx.getImageData(0, 0, 16, 16), d = img.data, solid = d.slice();
+  const on = (x, y) => x >= 0 && x < 16 && y >= 0 && y < 16 && solid[(y * 16 + x) * 4 + 3] > 0;
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const k = (y * 16 + x) * 4;
+    if (on(x, y)) { if (!on(x, y - 1) || !on(x - 1, y)) for (let n = 0; n < 3; n++) d[k + n] = Math.min(255, d[k + n] + 35); }
+    else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) d.set([28, 20, 16, 255], k);
+  }
+  ctx.putImageData(img, 0, 0);
   const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(src, 0, 0, 48, 48);
   return c;
 }
