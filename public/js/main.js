@@ -257,6 +257,10 @@ let lastSpace = 0, lastW = 0;
 function physics(dt) {
   const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.y;
   const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  if (seat) { // сидим, пока не пошли и не прыгнули
+    if (Math.abs(fwd) < 0.3 && Math.abs(strafe) < 0.3 && !keys.Space && !touchState.up) { P.vel.x = P.vel.y = P.vel.z = 0; return; }
+    P.pos.y = seat.y + 1.05; seat = null;
+  }
   if (!P.flying && !canFly()) P.flying = false;
   if (P.flying && !canFly()) P.flying = false;
   P.sneak = !!(keys.ShiftLeft || keys.ShiftRight || touchState.down);
@@ -411,6 +415,31 @@ function device(kind) {
         return /^(https?:\/\/)?[^\s/]+\.[a-zа-я]{2,}(\/\S*)?$/i.test(v) ? 'https://' + v.replace(/^https?:\/\//i, '') : 'https://www.google.com/search?q=' + encodeURIComponent(v);
       };
       btn(screen, '🔍 Найти / открыть', () => { if (q.value.trim()) open(url()); });
+    },
+    '🛍 Игры': () => {
+      const key = 'bc_games_' + kind;
+      const load = () => { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } };
+      const link = field('input', 'Ссылка на игру (https://…)');
+      const list = document.createElement('div');
+      const save = (a) => { localStorage.setItem(key, JSON.stringify(a)); draw(); };
+      const add = (url) => {
+        if (!/^https:\/\/[^\s]+\.[^\s]+/i.test(url)) return toast('Нужна ссылка, начинающаяся с https://');
+        if (!load().includes(url)) save([...load(), url]);
+      };
+      const draw = () => {
+        list.textContent = '';
+        for (const url of load()) {
+          const row = document.createElement('div'); row.append(url.replace('https://', '').slice(0, 30) + ' ');
+          btn(row, '▶️ Играть', () => open(url));
+          btn(row, '🗑 Удалить', () => save(load().filter((u) => u !== url)));
+          list.appendChild(row);
+        }
+      };
+      btn(screen, '⬇️ Скачать по ссылке', () => add(link.value.trim()));
+      btn(screen, '+ Roblox', () => add('https://www.roblox.com/'));
+      btn(screen, '+ Minecraft', () => add('https://www.minecraft.net/'));
+      btn(screen, 'Открыть Google Play', () => open('https://play.google.com/store/games'));
+      screen.appendChild(list); draw();
     },
     '🧮 Калькулятор': () => {
       const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
@@ -683,7 +712,16 @@ function doBreak(t) {
   send({ t: 'break', x: t.x, y: t.y, z: t.z, tool: heldId() });
   swing = 1;
 }
+let seat = null;
 function doPlace(t) {
+  if (!touchState.down) { // присев, можно ставить блоки на мебель
+    if (t.id === B.CHAIR || t.id === B.POUF || t.id === B.BED) {
+      seat = t; P.pos.x = t.x + 0.5; P.pos.z = t.z + 0.5; P.pos.y = t.y + (t.id === B.BED ? 0.1 : 0.45);
+      toast('Вы сидите. Двиньте джойстик, чтобы встать'); placeCooldown = 0.6; return;
+    }
+    if (t.id === B.WARDROBE) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
+    if (t.id === B.DESK) { device('Компьютер'); placeCooldown = 0.6; return; }
+  }
   const held = heldId();
   if (held === 234) { device('Телефон'); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
