@@ -925,7 +925,7 @@ function pad(ws, c, parts, reply) {
     const v = parts[2] || '';
     const s = screens.filter((q) => q.dim === c.dim && Math.hypot(q.pos[0] - c.pos.x, q.pos[2] - c.pos.z) < 25).pop();
     if (!s) return reply('Подойдите к большому экрану', 'error');
-    if (v !== 'stop' && !/^[\w-]{11}$/.test(v)) return reply('Не похоже на ссылку YouTube', 'error');
+    if (v !== 'stop' && !/^(y:[\w-]{11}|r:[0-9a-f]{32}|v:-?\d+_\d+)$/.test(v)) return reply('Нужна ссылка на видео YouTube, VK или Rutube', 'error');
     s.video = v === 'stop' ? '' : v; s.since = Date.now(); saveScreens();
     return broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, game: s.game, obs: s.obs, video: s.video, vt: 0 }, null, s.dim);
   }
