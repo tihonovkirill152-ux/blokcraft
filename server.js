@@ -882,7 +882,9 @@ function furnace(ws, c, parts, reply) {
 }
 
 // приставка: стена 8×5 и общий пинг-понг
-const screens = [];
+const screensFile = path.join(path.dirname(PLAYERS_FILE), 'screens.json'); // экраны переживают перезапуск
+const screens = (readJSON(screensFile, []) || []).map((s) => ({ ...s, pl: [null, null], dir: [0, 0] }));
+const saveScreens = () => { try { fs.writeFileSync(screensFile, JSON.stringify(screens)); } catch {} };
 function bigtv(ws, c, reply) {
   const cost = c.rec.admin || c.rec.owner ? 0 : 500, w = W(c.dim);
   if (c.rec.coins < cost) return reply('Нужно 500 монет', 'error');
@@ -900,14 +902,16 @@ function bigtv(ws, c, reply) {
     pos: [(alongX ? fx + 0.5 : fx) + n[0] * 0.52, y0 + 2.5, (alongX ? fz : fz + 0.5) + n[1] * 0.52],
     pl: [null, null], dir: [0, 0], p: [0.5, 0.5], ball: [0.5, 0.5, 0.03, 0.02], score: [0, 0],
   });
-  c.rec.coins -= cost; scheduleSave(); pushState(c.key);
-  reply('Экран поставлен. Нажмите по нему кнопкой ■, чтобы играть');
+  c.rec.coins -= cost; scheduleSave(); saveScreens(); pushState(c.key);
+  reply('Экран поставлен. Напишите /play, чтобы взять пульт');
 }
 function pad(ws, c, parts, reply) {
-  if (parts[1] === 'open') {
+  if (parts[1] === 'open' || !parts[1]) {
     const [x, y, z] = parts.slice(2).map(Number);
-    const s = screens.find((q) => q.dim === c.dim && q.cells.some((a) => a[0] === x && a[1] === y && a[2] === z));
-    if (!s) return send(ws, { t: 'device', kind: 'Телевизор' });
+    const far = (q) => Math.hypot(q.pos[0] - c.pos.x, q.pos[2] - c.pos.z);
+    const s = parts[1] ? screens.find((q) => q.dim === c.dim && q.cells.some((a) => a[0] === x && a[1] === y && a[2] === z))
+      : screens.filter((q) => q.dim === c.dim && far(q) < 25).sort((a, b) => far(a) - far(b))[0];
+    if (!s) return parts[1] ? send(ws, { t: 'device', kind: 'Телевизор' }) : reply('Рядом нет большого экрана. Поставьте его: /bigtv', 'error');
     const online = (id) => [...clients.values()].some((o) => o.id === id);
     let i = s.pl.indexOf(c.id);
     if (i < 0) i = s.pl.findIndex((id) => id === null || !online(id));
@@ -916,8 +920,17 @@ function pad(ws, c, parts, reply) {
     s.pl[i] = c.id;
     return send(ws, { t: 'pad', id: s.id, side: i });
   }
+  if (parts[1] === 'yt') {
+    const v = parts[2] || '';
+    const s = screens.filter((q) => q.dim === c.dim && Math.hypot(q.pos[0] - c.pos.x, q.pos[2] - c.pos.z) < 25).pop();
+    if (!s) return reply('Подойдите к большому экрану', 'error');
+    if (v !== 'stop' && !/^[\w-]{11}$/.test(v)) return reply('Не похоже на ссылку YouTube', 'error');
+    s.video = v === 'stop' ? '' : v; s.since = Date.now(); saveScreens();
+    return broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, game: s.game, obs: s.obs, video: s.video, vt: 0 }, null, s.dim);
+  }
   const s = screens.find((q) => q.id === Number(parts[1])), i = s ? s.pl.indexOf(c.id) : -1;
   if (i < 0) return;
+  if (parts[2] === 'pong' || parts[2] === 'race') { s.game = parts[2]; s.score = [0, 0]; s.p = [0.5, 0.5]; s.obs = [[0.3, 0], [0.7, -0.5]]; return; }
   if (parts[2] === 'leave') { s.pl[i] = null; s.dir[i] = 0; } else s.dir[i] = Math.sign(Number(parts[2]) || 0);
 }
 let frame = 0;
@@ -928,7 +941,15 @@ function tickScreens() {
     if (s.cells.some(([x, y, z]) => w.getBlock(x, y, z) !== 38)) { screens.splice(k, 1); continue; }
     s.pl = s.pl.map((id) => [...clients.values()].some((o) => o.id === id) ? id : null);
     const active = s.pl.some((id) => id !== null);
-    if (active) {
+    if (active && s.game === 'race') {
+      for (let i = 0; i < 2; i++) {
+        const o = s.obs[i];
+        const d = s.pl[i] !== null ? s.dir[i] : Math.abs(o[0] - s.p[i]) < 0.25 ? (o[0] < 0.5 ? 1 : -1) * 0.6 : 0;
+        s.p[i] = Math.max(0.15, Math.min(0.85, s.p[i] + d * 0.07));
+        o[1] += 0.045;
+        if (o[1] >= 0.85) { s.score[Math.abs(o[0] - s.p[i]) < 0.22 ? 1 - i : i]++; s.obs[i] = [0.15 + Math.random() * 0.7, 0]; }
+      }
+    } else if (active) {
       const b = s.ball;
       for (let i = 0; i < 2; i++) { // пустое место играет компьютер
         const d = s.pl[i] !== null ? s.dir[i] : Math.abs(b[1] - s.p[i]) < 0.06 ? 0 : Math.sign(b[1] - s.p[i]) * 0.5;
@@ -942,7 +963,7 @@ function tickScreens() {
         else { s.score[1 - i]++; s.ball = [0.5, 0.5, i ? -0.03 : 0.03, 0.02]; }
       }
     } else if (frame % 20) continue;
-    broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, active }, null, s.dim);
+    broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, active, game: s.game, obs: s.obs, video: s.video, vt: Math.floor((Date.now() - (s.since || 0)) / 1000) }, null, s.dim);
   }
 }
 
@@ -959,11 +980,20 @@ function handleCommand(ws, c, text) {
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
     case 'bigtv': bigtv(ws, c, reply); break;
+    case 'play': {
+      if (parts[1] === 'game') { pad(ws, c, ['pad'], reply); break; }
+      const near = () => screens.some((q) => q.dim === c.dim && Math.hypot(q.pos[0] - c.pos.x, q.pos[2] - c.pos.z) < 25);
+      if (!near()) bigtv(ws, c, reply);
+      if (!near()) break;
+      if (!countOf(c.rec.inventory, 230)) { addInv(c.rec, 230, 1); pushInv(ws, c.rec); scheduleSave(); }
+      reply('Пульт в инвентаре. Возьмите его в руку и нажмите ■');
+      break;
+    }
     case 'pad': pad(ws, c, parts, reply); break;
     case 'phone': send(ws, { t: 'device', kind: 'Телефон' }); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
+      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk, /bigtv, /play' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
       break;
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
