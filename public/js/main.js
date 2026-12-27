@@ -393,7 +393,15 @@ function device(kind) {
       const link = field('input', 'Ссылка на YouTube, VK Видео или Rutube');
       const view = document.createElement('div');
       btn(screen, 'Смотреть', () => {
-        const id = videoCode(link.value);
+        const url = link.value.trim();
+        if (/^https:\/\/\S+\.(mp4|webm|ogv)(\?\S*)?$/i.test(url)) { // прямой файл из интернета
+          view.textContent = '';
+          const v = document.createElement('video');
+          v.src = url; v.controls = true; v.autoplay = true; v.playsInline = true; v.style.width = '100%';
+          v.onerror = () => { view.textContent = 'Это видео не открывается'; };
+          view.appendChild(v); return;
+        }
+        const id = videoCode(url);
         view.textContent = id ? '' : 'Не похоже на ссылку на видео';
         if (!id) return;
         const f = document.createElement('iframe');
@@ -403,6 +411,8 @@ function device(kind) {
         f.style.cssText = 'width:100%;aspect-ratio:16/9;border:0';
         view.appendChild(f);
       });
+      const q = field('input', 'Что найти в Google');
+      btn(screen, '🔍 Искать видео в Google', () => { if (q.value.trim()) open('https://www.google.com/search?tbm=vid&q=' + encodeURIComponent(q.value.trim())); });
       btn(screen, 'YouTube', () => open('https://m.youtube.com'));
       btn(screen, 'VK Видео', () => open('https://vkvideo.ru'));
       btn(screen, 'Rutube', () => open('https://rutube.ru'));
