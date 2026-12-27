@@ -170,7 +170,10 @@ export function toolIcon(id) {
   const ctx = src.getContext('2d');
   const it = ITEMS[id];
   if (!it) return c;
-  if (id === I.STICK) { handle(ctx, 4, 13, 11, 4, MAT.stick); }
+  const egg = { [I.EGG_PIG]: [240, 150, 160], [I.EGG_COW]: [120, 80, 50], [I.EGG_SHEEP]: [230, 230, 225] }[id];
+  if (egg) { for (let y = 2; y < 14; y++) { const w = y < 4 ? 2 : y < 6 ? 3 : y < 12 ? 4 : 3; for (let x = 8 - w; x < 8 + w; x++) px(ctx, x, y, (x * 3 + y * 5) % 11 ? egg : [70, 60, 60]); } }
+  else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }
+  else if (id === I.STICK) { handle(ctx, 4, 13, 11, 4, MAT.stick); }
   else if (id === I.FLINT) { for (const [x, y] of [[6, 5], [7, 5], [8, 6], [5, 6], [6, 6], [7, 7], [6, 8], [8, 8]]) px(ctx, x, y, [90, 90, 95]); }
   else if (id === I.FLINT_STEEL) {
     handle(ctx, 3, 12, 8, 6, MAT.iron);
