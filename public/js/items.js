@@ -129,10 +129,10 @@ export function stack(id, n = 1, dur) {
   return st;
 }
 
-Object.assign(ITEMS, { [I.BULLET]: { name: 'Пули' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' } });
+Object.assign(ITEMS, { [I.BULLET]: { name: 'Патроны пистолета' }, 226: { name: 'Патроны винтовки' }, 227: { name: 'Патроны AK-47' }, 228: { name: 'Ракета базуки' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' } });
 
 export const GIVEABLE = [
-  I.BULLET, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
+  I.BULLET, 226, 227, 228, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
   I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD,
   I.STONE_PICK, I.STONE_AXE, I.STONE_SHOVEL, I.STONE_SWORD,
   I.IRON_PICK, I.IRON_AXE, I.IRON_SHOVEL, I.IRON_SWORD,
@@ -148,7 +148,7 @@ export const GIVEABLE = [
 ];
 
 export const ITEM_ALIASES = {
-  bullet: I.BULLET, egg_pig: I.EGG_PIG, egg_cow: I.EGG_COW, egg_sheep: I.EGG_SHEEP, gun_rifle: 223,
+  bullet: I.BULLET, ammo_rifle: 226, ammo_ak: 227, rocket: 228, egg_pig: I.EGG_PIG, egg_cow: I.EGG_COW, egg_sheep: I.EGG_SHEEP, gun_rifle: 223, gun_ak47: 224, ak47: 224, gun_bazooka: 225, bazooka: 225,
   sword_steel: I.STEEL_SWORD, gun_pistol: I.PISTOL, chest_iron: I.MOD_IRON_CHEST,
   wood_pick: I.WOOD_PICK, wooden_pickaxe: I.WOOD_PICK, деревянная_кирка: I.WOOD_PICK, кирка: I.WOOD_PICK,
   wood_axe: I.WOOD_AXE, топор: I.WOOD_AXE, wood_shovel: I.WOOD_SHOVEL, лопата: I.WOOD_SHOVEL, wood_sword: I.WOOD_SWORD, меч: I.WOOD_SWORD,
@@ -472,6 +472,12 @@ function addShaped(id, name, pattern, out, table) { SHAPED.push({ id, name, patt
 addShaped('planks', 'Доски ×4', [[B.LOG]], { id: B.PLANKS, n: 4 }, false);
 addShaped('sticks', 'Палки ×4', [[B.PLANKS], [B.PLANKS]], { id: I.STICK, n: 4 }, false);
 addShaped('table', 'Верстак', [[B.PLANKS, B.PLANKS], [B.PLANKS, B.PLANKS]], { id: B.CRAFTING_TABLE, n: 1 }, false);
+addShaped('bed', 'Кровать', [[B.WOOL, B.WOOL, B.WOOL], [B.PLANKS, B.PLANKS, B.PLANKS]], { id: B.BED, n: 1 }, true);
+addShaped('chest', 'Сундук', [[B.PLANKS, B.PLANKS, B.PLANKS], [B.PLANKS, null, B.PLANKS], [B.PLANKS, B.PLANKS, B.PLANKS]], { id: B.CHEST, n: 1 }, true);
+addShaped('furnace', 'Печка', [[B.COBBLE, B.COBBLE, B.COBBLE], [B.COBBLE, null, B.COBBLE], [B.COBBLE, B.COBBLE, B.COBBLE]], { id: B.FURNACE, n: 1 }, true);
+addShaped('bookshelf', 'Книжная полка', [[B.PLANKS, B.PLANKS, B.PLANKS], [I.STICK, I.STICK, I.STICK], [B.PLANKS, B.PLANKS, B.PLANKS]], { id: B.BOOKSHELF, n: 1 }, true);
+addShaped('desk', 'Стол', [[B.PLANKS, B.PLANKS, B.PLANKS], [I.STICK, null, I.STICK]], { id: B.DESK, n: 1 }, true);
+addShaped('lamp', 'Лампа', [[B.GLASS], [I.COAL], [I.STICK]], { id: B.LAMP, n: 1 }, false);
 
 const toolSets = [
   ['wood', B.PLANKS, { pick: I.WOOD_PICK, axe: I.WOOD_AXE, shovel: I.WOOD_SHOVEL, sword: I.WOOD_SWORD }],
@@ -574,6 +580,12 @@ export const RECIPES = [
   { id: 'planks', name: 'Доски ×4', in: { [B.LOG]: 1 }, out: { [B.PLANKS]: 4 }, table: false },
   { id: 'sticks', name: 'Палки ×4', in: { [B.PLANKS]: 2 }, out: { [I.STICK]: 4 }, table: false },
   { id: 'table', name: 'Верстак', in: { [B.PLANKS]: 4 }, out: { [B.CRAFTING_TABLE]: 1 }, table: false },
+  { id: 'bed', name: 'Кровать', in: { [B.WOOL]: 3, [B.PLANKS]: 3 }, out: { [B.BED]: 1 }, table: true },
+  { id: 'chest', name: 'Сундук', in: { [B.PLANKS]: 8 }, out: { [B.CHEST]: 1 }, table: true },
+  { id: 'furnace', name: 'Печка', in: { [B.COBBLE]: 8 }, out: { [B.FURNACE]: 1 }, table: true },
+  { id: 'bookshelf', name: 'Книжная полка', in: { [B.PLANKS]: 6, [I.STICK]: 3 }, out: { [B.BOOKSHELF]: 1 }, table: true },
+  { id: 'desk', name: 'Стол', in: { [B.PLANKS]: 3, [I.STICK]: 2 }, out: { [B.DESK]: 1 }, table: true },
+  { id: 'lamp', name: 'Лампа', in: { [B.GLASS]: 1, [I.COAL]: 1, [I.STICK]: 1 }, out: { [B.LAMP]: 1 }, table: false },
   { id: 'flint_steel', name: 'Огниво', in: { [I.IRON_INGOT]: 1, [I.FLINT]: 1 }, out: { [I.FLINT_STEEL]: 1 }, table: false },
   { id: 'netherite_scrap', name: 'Незеритовый лом', in: { [B.ANCIENT_DEBRIS]: 1 }, out: { [I.NETHERITE_SCRAP]: 1 }, table: false },
   { id: 'netherite_ingot', name: 'Незеритовый слиток', in: { [I.NETHERITE_SCRAP]: 4, [I.GOLD_INGOT]: 4 }, out: { [I.NETHERITE_INGOT]: 1 }, table: true },
@@ -620,7 +632,7 @@ export const CREATIVE_TABS = [
   { id: 'blocks', name: 'Блоки', ids: PLACEABLE },
   { id: 'tools', name: 'Инструменты', ids: TOOLS },
   { id: 'armor', name: 'Броня', ids: ARMORS },
-  { id: 'items', name: 'Предметы', ids: [I.BULLET, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
+  { id: 'items', name: 'Предметы', ids: [I.BULLET, 226, 227, 228, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
 ];
 
 export function registerModItems(definitions) {

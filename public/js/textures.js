@@ -86,6 +86,19 @@ T[31] = paint((x, y, r) => { const base = T[3][y * 16 + x]; if (r() < 0.16) retu
 T[32] = paint((x, y, r) => { const v = r(); if (v < 0.2) return rgb(90, 55, 40); return jitter(v < 0.5 ? rgb(30, 22, 20) : rgb(55, 40, 35), r, 18); }, 35);
 // 33 незеритовый блок
 T[33] = paint((x, y, r) => { if (x === 0 || y === 0) return rgb(80, 70, 75); return jitter((x + y) % 6 === 0 ? rgb(70, 55, 60) : rgb(40, 32, 36), r, 14); }, 36);
+// мебель
+const wood = (r) => jitter(rgb(165, 120, 65), r, 14), dark = (r) => jitter(rgb(90, 60, 30), r, 10);
+const edge = (x, y) => x === 0 || y === 0 || x === 15 || y === 15;
+T[34] = paint((x, y, r) => y < 5 ? jitter(rgb(235, 235, 235), r, 8) : jitter(rgb(180, 35, 35), r, 12), 37);
+T[35] = paint((x, y, r) => y < 8 ? jitter(rgb(180, 35, 35), r, 12) : y < 12 || x < 3 || x > 12 ? wood(r) : dark(r), 38);
+T[36] = paint((x, y, r) => edge(x, y) ? dark(r) : wood(r), 39);
+T[37] = paint((x, y, r) => x >= 7 && x <= 8 && y >= 4 && y <= 8 ? rgb(210, 210, 215) : edge(x, y) || y === 5 ? dark(r) : wood(r), 40);
+T[38] = paint((x, y, r) => jitter(edge(x, y) ? rgb(80, 80, 80) : rgb(130, 130, 130), r, 14), 41);
+T[39] = paint((x, y, r) => x > 3 && x < 12 && y > 7 && y < 14 ? (y > 11 ? jitter(rgb(255, 140, 20), r, 40) : rgb(30, 30, 30)) : jitter(rgb(125, 125, 125), r, 16), 42);
+T[40] = paint((x, y, r) => y === 0 || y === 7 || y === 8 || y === 15 ? wood(r) : x % 3 === 0 ? dark(r) : jitter([rgb(160, 40, 40), rgb(40, 90, 160), rgb(50, 130, 60)][Math.floor(x / 3) % 3], r, 10), 43);
+T[41] = paint((x, y, r) => edge(x, y) ? dark(r) : wood(r), 44);
+T[42] = paint((x, y, r) => y < 3 || x < 3 || x > 12 ? wood(r) : dark(r), 45);
+T[43] = paint((x, y, r) => edge(x, y) || x === 7 || y === 7 ? dark(r) : jitter(rgb(255, 225, 130), r, 18), 46);
 
 export function makeAtlas() {
   const c = document.createElement('canvas');
@@ -172,6 +185,8 @@ export function toolIcon(id) {
   if (!it) return c;
   const egg = { [I.EGG_PIG]: [240, 150, 160], [I.EGG_COW]: [120, 80, 50], [I.EGG_SHEEP]: [230, 230, 225] }[id];
   if (egg) { for (let y = 2; y < 14; y++) { const w = y < 4 ? 2 : y < 6 ? 3 : y < 12 ? 4 : 3; for (let x = 8 - w; x < 8 + w; x++) px(ctx, x, y, (x * 3 + y * 5) % 11 ? egg : [70, 60, 60]); } }
+  else if (id === 226 || id === 227) { const col = id === 226 ? [60, 160, 70] : [160, 80, 45]; for (const x of [4, 7, 10]) for (let y = 2; y < 14; y++) { px(ctx, x, y, y < 6 ? col : [225, 185, 60]); px(ctx, x + 1, y, y < 6 ? col : [180, 140, 40]); } }
+  else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }
   else if (id === I.STICK) { handle(ctx, 4, 13, 11, 4, MAT.stick); }
   else if (id === I.FLINT) { for (const [x, y] of [[6, 5], [7, 5], [8, 6], [5, 6], [6, 6], [7, 7], [6, 8], [8, 8]]) px(ctx, x, y, [90, 90, 95]); }
@@ -207,6 +222,18 @@ export function toolIcon(id) {
     } else {
       for (let y = 9; y <= 13; y++) { px(ctx, 4, y, m); px(ctx, 5, y, m); px(ctx, 10, y, m); px(ctx, 11, y, m); }
     }
+  } else if (id === 223) { // винтовка: зелёная с прицелом
+    for (let x = 1; x <= 14; x++) { px(ctx, x, 8, '#2f7d32'); if (x < 10) px(ctx, x, 9, '#1b5e20'); }
+    for (let x = 6; x <= 10; x++) px(ctx, x, 6, '#111111');
+    for (let y = 9; y <= 12; y++) { px(ctx, 2, y, '#8d5a2b'); px(ctx, 3, y, '#8d5a2b'); }
+  } else if (id === 224) { // AK-47: дерево и чёрный металл
+    for (let x = 4; x <= 14; x++) px(ctx, x, 7, '#222222');
+    for (let x = 1; x <= 4; x++) { px(ctx, x, 8, '#a0522d'); px(ctx, x, 9, '#a0522d'); }
+    for (let x = 9; x <= 11; x++) px(ctx, x, 8, '#a0522d');
+    px(ctx, 6, 8, '#222222'); px(ctx, 7, 9, '#222222'); px(ctx, 7, 10, '#222222'); px(ctx, 8, 11, '#222222'); px(ctx, 9, 12, '#222222');
+  } else if (id === 225) { // базука
+    for (let y = 5; y <= 8; y++) for (let x = 1; x <= 14; x++) px(ctx, x, y, x < 3 || x > 12 ? '#222222' : '#556b2f');
+    for (let y = 9; y <= 12; y++) { px(ctx, 6, y, '#222222'); px(ctx, 10, y, '#222222'); }
   } else if (it.weapon === 'ranged') {
     for (let y = 7; y <= 9; y++) for (let x = 3; x <= 12; x++) px(ctx, x, y, MAT.iron);
     for (let y = 4; y <= 7; y++) for (let x = 8; x <= 10; x++) px(ctx, x, y, MAT.iron);

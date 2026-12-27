@@ -345,7 +345,27 @@ function showShot(m) {
   line.renderOrder = 5;
   scene.add(line);
   shotEffects.push({ line, expires: performance.now() + 180 });
+  // видимая пуля: вылетает чуть правее и ниже глаз и летит в точку попадания
+  const ball = new THREE.Mesh(bulletGeo, bulletMat);
+  const to = new THREE.Vector3(m.to.x, m.to.y, m.to.z);
+  const mine = m.by === myId;
+  const from = mine ? new THREE.Vector3(0.3, -0.25, -0.7).applyQuaternion(camera.quaternion).add(camera.position) : new THREE.Vector3(m.from.x, m.from.y, m.from.z);
+  if (mine) { P.pitch = Math.min(1.55, P.pitch + 0.012); swing = 1; if (m.ammoText) toast(m.ammoText); }
+  ball.position.copy(from);
+  scene.add(ball);
+  ball.scale.setScalar(m.boom ? 3 : 1.6);
+  flash(from, 0.18, 80);
+  if (m.boom) setTimeout(() => flash(to, 4.5, 350), 300);
+  bullets.push({ ball, from, to, t: 0, time: Math.max(0.12, from.distanceTo(to) / 45) });
 }
+const bullets = [];
+function flash(pos, size, ms) {
+  const f = new THREE.Mesh(bulletGeo, new THREE.MeshBasicMaterial({ color: 0xff7a00, transparent: true, opacity: 0.8 }));
+  f.position.copy(pos); f.scale.setScalar(size / 0.07); scene.add(f);
+  setTimeout(() => { scene.remove(f); f.material.dispose(); }, ms);
+}
+const bulletGeo = new THREE.SphereGeometry(0.07, 8, 6);
+const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffc400 });
 
 const mobs = new Map();
 function showMobs(m) {
@@ -432,7 +452,7 @@ function interact(dt) {
     attackCooldown -= dt;
     if (attackCooldown <= 0) {
       send({ t: 'attack' });
-      attackCooldown = 0.45;
+      attackCooldown = heldId() === 224 ? 0.12 : heldId() === 225 ? 1.5 : 0.45;
       swing = 1;
     }
   } else if (L && target) {
@@ -942,6 +962,7 @@ $('nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); })
 $('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
 $('serverPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
 $('serverPw').value = localStorage.getItem('bc_serverpw') || '';
+$('password').value = localStorage.getItem('bc_adminpw') || ''; // пароль владельца запоминается на этом устройстве
 fetch('/config').then((r) => r.json()).then((c) => { if (c.passwordRequired) $('serverPwBox').classList.remove('hidden'); }).catch(() => {});
 $('playBtn').onclick = join;
 setTimeout(() => $('nick').focus(), 50);
@@ -953,6 +974,7 @@ function join() {
   $('playBtn').disabled = true;
   if (ws) try { ws.close(); } catch {}
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  if (!$('password').value) localStorage.removeItem('bc_adminpw');
   ws.onopen = () => send({ t: 'join', nick, token: token(nick), password: $('password').value || undefined, serverPassword: $('serverPw').value || undefined });
   ws.onerror = () => { $('joinError').textContent = 'Не удалось подключиться к серверу'; $('playBtn').disabled = false; };
   ws.onclose = () => { if (started) { $('disconnected').classList.remove('hidden'); if (document.pointerLockElement) document.exitPointerLock(); } else $('playBtn').disabled = false; };
@@ -962,7 +984,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
@@ -1205,6 +1227,12 @@ function frame(now) {
     }
   }
   scene.userData.clouds.offset.x += dt * 0.002;
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.t += rdt;
+    b.ball.position.lerpVectors(b.from, b.to, Math.min(1, b.t / b.time));
+    if (b.t >= b.time) { scene.remove(b.ball); bullets.splice(i, 1); }
+  }
   // отправка позиции
   sendT += dt;
   if (sendT > 0.066) {
