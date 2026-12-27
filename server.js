@@ -719,7 +719,7 @@ function explode(w, c, p) {
   for (let x = bx - 4; x <= bx + 4; x++) for (let y = Math.max(1, by - 4); y <= Math.min(HEIGHT - 1, by + 4); y++) for (let z = bz - 4; z <= bz + 4; z++) {
     if (!worldContains(c.dim, x, z)) continue;
     const id = w.getBlock(x, y, z), d = BLOCKS[id];
-    if (id === B.AIR || d?.unbreakable || d?.liquid) continue;
+    if (id === B.AIR || d?.unbreakable || d?.liquid || protectedFrom(c.key, c.dim, x, y, z)) continue;
     w.setBlock(x, y, z, B.AIR);
     broadcast({ t: 'block', dim: c.dim, x, y, z, id: B.AIR }, null, c.dim);
   }
@@ -773,6 +773,64 @@ function buy(c, name, reply, ws) {
   reply('Куплено: ' + itemName(id));
 }
 
+// дома: [название, цена за день, ширина, высота]
+const HOMES = { hut: ['Хижина', 100, 5, 4], house: ['Дом', 250, 7, 5], villa: ['Особняк', 600, 9, 6] };
+const inBox = (h, x, y, z) => x >= h.x && x < h.x + h.s && z >= h.z && z < h.z + h.s && y >= h.y && y < h.y + h.h;
+// чужой действующий дом защищает блоки от всех, кроме покупателя
+const protectedFrom = (key, dim, x, y, z) => dim === 'overworld' &&
+  Object.entries(players).some(([k, p]) => k !== key && (p.houses || []).some((h) => h.end > Date.now() && inBox(h, x, y, z)));
+function house(ws, c, parts, reply) {
+  const type = parts[1], days = Number(parts[2]);
+  const free = c.rec.admin || c.rec.owner;
+  if (!type) return send(ws, { t: 'homes', free, items: Object.entries(HOMES).map(([k, v]) => ({ k, name: v[0], price: v[1] })) });
+  if (!Object.hasOwn(HOMES, type) || !Number.isInteger(days) || days < 1 || days > 30) return reply('Укажите срок от 1 до 30 дней', 'error');
+  if (c.dim !== 'overworld') return reply('Дом можно поставить только в обычном мире', 'error');
+  const [name, price, s, h] = HOMES[type], cost = free ? 0 : price * days, w = W(c.dim);
+  if (c.rec.coins < cost) return reply('Не хватает монет: нужно ' + cost, 'error');
+  c.rec.houses = (c.rec.houses || []).filter((o) => o.end > Date.now());
+  if (c.rec.houses.length >= 2) return reply('Не больше 2 домов', 'error');
+  const off = s / 2 + 3;
+  const box = {
+    x: Math.floor(c.pos.x - Math.sin(c.pos.ry) * off - s / 2), y: Math.floor(c.pos.y) - 1,
+    z: Math.floor(c.pos.z - Math.cos(c.pos.ry) * off - s / 2), s, h, end: Date.now() + days * 86400000,
+  };
+  const overlap = Object.values(players).some((p) => (p.houses || []).some((o) => o.end > Date.now() &&
+    box.x < o.x + o.s && o.x < box.x + s && box.z < o.z + o.s && o.z < box.z + s));
+  if (overlap || box.y < 1 || box.y + h >= HEIGHT || !worldContains(c.dim, box.x, box.z) || !worldContains(c.dim, box.x + s - 1, box.z + s - 1))
+    return reply('Здесь строить нельзя, отойдите в другое место', 'error');
+  const mid = s >> 1;
+  for (let dx = 0; dx < s; dx++) for (let dy = 0; dy < h; dy++) for (let dz = 0; dz < s; dz++) {
+    const wx = dx === 0 || dx === s - 1, wz = dz === 0 || dz === s - 1;
+    let id = dy === 0 || dy === h - 1 ? B.PLANKS : wx && wz ? B.LOG : wx || wz ? (dy === 2 && (dx === mid || dz === mid) ? B.GLASS : B.PLANKS) : B.AIR;
+    if (dz === 0 && dx === mid && (dy === 1 || dy === 2)) id = B.AIR; // двери с двух сторон
+    if (dz === s - 1 && dx === mid && (dy === 1 || dy === 2)) id = B.AIR;
+    if (dy === 1 && dx === 1 && dz === 1) id = B.BED;
+    if (dy === 1 && dx === s - 2 && dz === 1) id = B.CHEST;
+    if (dy === 1 && dx === s - 2 && dz === s - 2) id = B.FURNACE;
+    w.setBlock(box.x + dx, box.y + dy, box.z + dz, id);
+    broadcast({ t: 'block', dim: c.dim, x: box.x + dx, y: box.y + dy, z: box.z + dz, id }, null, c.dim);
+  }
+  c.rec.coins -= cost; c.rec.houses.push(box); scheduleSave(); pushState(c.key);
+  reply(`${name} ваш на ${days} дн. за ${cost} монет`);
+}
+// печка: каждая переплавка тратит 1 уголь
+const SMELT = [[B.IRON_ORE, I.IRON_INGOT], [B.GOLD_ORE, I.GOLD_INGOT], [B.SAND, B.GLASS], [B.COBBLE, B.STONE], [B.LOG, I.COAL]];
+function furnace(ws, c, parts, reply) {
+  const w = W(c.dim), px = Math.floor(c.pos.x), py = Math.floor(c.pos.y), pz = Math.floor(c.pos.z);
+  let near = false;
+  for (let x = -6; x <= 6; x++) for (let y = -4; y <= 5; y++) for (let z = -6; z <= 6; z++) if (w.getBlock(px + x, py + y, pz + z) === B.FURNACE) near = true;
+  if (!near) return reply('Подойдите к печке', 'error');
+  const r = SMELT[parts[1] === undefined ? -1 : Number(parts[1])], inv = c.rec.inventory;
+  if (r) {
+    const [from, to] = r;
+    if (countOf(inv, from) < 1 || countOf(inv, I.COAL) < 1) return reply(`Нужно: ${itemName(from)} и уголь`, 'error');
+    if (![...inv.hotbar, ...inv.slots].some((s) => !s || (s.id === to && s.n < maxStack(to)))) return reply('Инвентарь полон', 'error');
+    takeFromInv(inv, from, 1); takeFromInv(inv, I.COAL, 1); addInv(c.rec, to, 1);
+    pushInv(ws, c.rec); scheduleSave();
+  }
+  send(ws, { t: 'furnace', coal: countOf(inv, I.COAL), rows: SMELT.map(([from, to], i) => ({ i, from, to, have: countOf(inv, from) })) });
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -784,6 +842,8 @@ function handleCommand(ws, c, text) {
     case 'promo': case 'kill': case 'clear': ownerCommand(ws, c, cmd, parts, reply); break;
     case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply, ws); break;
     case 'ayk': auction(ws, c, parts, reply); break;
+    case 'house': house(ws, c, parts, reply); break;
+    case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь':
       reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
       break;
@@ -901,6 +961,7 @@ wss.on('connection', (ws) => {
         const { x, y, z } = m;
         if (![x, y, z].every(isInt)) return;
         const id = w.getBlock(x, y, z);
+        if (protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужой дом' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
         if (!near || id === B.AIR || def?.liquid || (def?.unbreakable && !c.rec.creative) || !worldContains(c.dim, x, z) || y < 0 || y >= HEIGHT) {
@@ -934,6 +995,7 @@ wss.on('connection', (ws) => {
         const { x, y, z, id } = m;
         if (![x, y, z, id].every(isInt)) return;
         const cur = w.getBlock(x, y, z);
+        if (protectedFrom(c.key, c.dim, x, y, z)) { pushInv(ws, c.rec); return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur }); }
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
         const inside = worldContains(c.dim, x, z) && y >= 0 && y < HEIGHT;
         if (!inside || !near || !PLACEABLE.includes(id) || (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL)) return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur });
