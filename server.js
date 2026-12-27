@@ -330,6 +330,7 @@ function hurt(c, raw, cause) {
   if (!c || c.rec.creative) return false;
   ensureInv(c.rec);
   if (countOf(c.rec.inventory, 229)) raw = Math.ceil(raw * 0.4); // военная броня
+  if (countOf(c.rec.inventory, 242)) raw = Math.ceil(raw * 0.7); // чары защиты
   const now = Date.now();
   if (now - (c.lastHurt || 0) < 450) return false;
   const dmg = damageAfterArmor(raw, c.rec.inventory);
@@ -394,6 +395,7 @@ function attackPlayer(ws, c, w) {
   if (now - (c.lastAttack || 0) < (item.id === 224 ? 110 : item.id === 225 ? 1500 : 450)) return;
   c.lastAttack = now;
   let ammoText = '';
+  const power = countOf(c.rec.inventory, weapon.weapon === 'ranged' ? 241 : 240) ? 1.5 : 1;
   if (weapon.weapon === 'ranged') {
     const [ammo, size, reload] = AMMO[item.id] || AMMO[I.PISTOL];
     const mag = c.rec.mag || (c.rec.mag = {});
@@ -433,17 +435,19 @@ function attackPlayer(ws, c, w) {
     const d = a.dim === c.dim ? rayBoxDistance(origin, direction, a, nearestDistance) : null;
     if (d != null && d < nearestDistance && hasLineOfSight(w, origin, direction, d)) { prey = a; nearest = null; nearestDistance = d; }
   }
-  if (prey && (prey.hp -= weapon.damage) <= 0) {
+  if (prey && (prey.hp -= weapon.damage * power) <= 0) {
     animals.splice(animals.indexOf(prey), 1);
     c.rec.coins += 5; scheduleSave(); pushState(c.key);
   }
   const boom = item.id === 225;
+  if (!boom && !nearest) shootZombie(c, origin, direction, shotDistance, weapon.damage * power);
   if (boom) explode(w, c, {
     x: origin.x + direction.x * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
     y: origin.y + direction.y * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
     z: origin.z + direction.z * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
   });
-  const hit = !!(nearest && !boom && hurt(nearest, weapon.damage, `от игрока ${c.rec.nick}`));
+  const hit = !!(nearest && !boom && hurt(nearest, Math.ceil(weapon.damage * power), `от игрока ${c.rec.nick}`));
+  if (hit && countOf(c.rec.inventory, 244)) ignite(c.dim, Math.floor(nearest.pos.x), Math.floor(nearest.pos.y), Math.floor(nearest.pos.z), 0);
   const distance = nearest || prey ? nearestDistance : shotDistance;
   broadcast({
     t: 'shot', boom, by: c.id, ammoText,
@@ -795,12 +799,13 @@ function explode(w, c, p) {
     broadcast({ t: 'block', dim: c.dim, x, y, z, id: B.AIR }, null, c.dim);
   }
   const near = (q) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < 6;
+  if (c.dim === 'overworld') zombies = zombies.filter((q) => !near(q));
   for (const t of clients.values()) if (t !== c && t.dim === c.dim && t.rec.health > 0 && near(t.pos)) hurt(t, 100, `от взрыва игрока ${c.rec.nick}`);
   for (let i = animals.length - 1; i >= 0; i--) if (animals[i].dim === c.dim && near(animals[i])) animals.splice(i, 1);
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1071,12 +1076,12 @@ function giveRewards() {
 }
 function abuse(c, parts, reply) {
   if (!c.rec.owner) return reply('Только владелец', 'error');
-  const min = Number(parts[1]);
-  if (parts[1] !== 'stop' && !(Number.isInteger(min) && min >= 1 && min <= 180)) return reply('Укажите минуты от 1 до 180', 'error');
+  const hours = Number(parts[1]), min = hours * 60;
+  if (parts[1] !== 'stop' && !(Number.isInteger(hours) && hours >= 1 && hours <= 999)) return reply('Укажите часы от 1 до 999', 'error');
   clearInterval(abuseTimer); abuseTimer = null;
   if (parts[1] === 'stop') return sysChat('Админ абьюз окончен', 'info');
   const end = Date.now() + min * 60000;
-  sysChat(`🔥 Админ абьюз на ${min} мин! Награды каждые 5 минут`, 'info');
+  sysChat(`🔥 Админ абьюз на ${hours} ч! Награды каждые 5 минут`, 'info');
   giveRewards();
   let next = Date.now() + 300000;
   abuseTimer = setInterval(() => {
@@ -1084,6 +1089,48 @@ function abuse(c, parts, reply) {
     if (now >= next && next <= end) { giveRewards(); next += 300000; }
     if (now >= end) { clearInterval(abuseTimer); abuseTimer = null; sysChat('Админ абьюз окончен', 'info'); }
   }, 1000);
+}
+
+// зомби выходят ночью в обычном мире
+let zombies = [], zid = 1, ztick = 0;
+const isNight = () => (Date.now() / 1000) % 1200 > 600;
+function tickZombies() {
+  const w = W('overworld'), near = [...clients.values()].filter((c) => c.dim === 'overworld' && c.rec.health > 0 && !c.rec.creative);
+  if (!isNight()) zombies = [];
+  else if (++ztick % 15 === 0 && near.length && zombies.length < 10) {
+    const c = near[Math.floor(Math.random() * near.length)], a = Math.random() * 6.28, x = c.pos.x + Math.cos(a) * 18, z = c.pos.z + Math.sin(a) * 18;
+    let y = 60;
+    while (y > 1 && !BLOCKS[w.getBlock(Math.floor(x), y - 1, Math.floor(z))]?.solid) y--;
+    if (worldContains('overworld', Math.floor(x), Math.floor(z)) && !inBox(SPAWN, Math.floor(x), y, Math.floor(z))) zombies.push({ id: zid++, x, y, z, ry: 0, hp: 40, hit: 0 });
+  }
+  const solid = (x, y, z) => BLOCKS[w.getBlock(Math.floor(x), Math.floor(y), Math.floor(z))]?.solid;
+  for (const q of zombies) {
+    let best = null, dist = 30;
+    for (const c of near) { const d = Math.hypot(c.pos.x - q.x, c.pos.z - q.z); if (d < dist) { best = c; dist = d; } }
+    if (!best) continue;
+    q.ry = Math.atan2(q.x - best.pos.x, q.z - best.pos.z);
+    if (dist < 1.3 && Math.abs(best.pos.y - q.y) < 2) {
+      if (Date.now() - q.hit > 1200) { q.hit = Date.now(); hurt(best, 3, 'от зомби'); }
+      continue;
+    }
+    const nx = q.x + (best.pos.x - q.x) / dist * 0.4, nz = q.z + (best.pos.z - q.z) / dist * 0.4;
+    let ny = Math.floor(q.y);
+    if (solid(nx, ny, nz)) ny++;
+    if (solid(nx, ny, nz) || solid(nx, ny + 1, nz)) continue;
+    while (ny > 1 && !solid(nx, ny - 1, nz)) ny--;
+    if (!inBox(SPAWN, Math.floor(nx), ny, Math.floor(nz))) Object.assign(q, { x: nx, y: ny, z: nz });
+  }
+  broadcast({ t: 'zombies', list: zombies.map((q) => [q.id, q.x, q.y, q.z, q.ry]) }, null, 'overworld');
+}
+function shootZombie(c, o, d, range, dmg) {
+  if (c.dim !== 'overworld') return false;
+  for (const q of zombies) {
+    const t = (q.x - o.x) * d.x + (q.y + 1 - o.y) * d.y + (q.z - o.z) * d.z;
+    if (t < 0 || t > range || Math.hypot(o.x + d.x * t - q.x, o.y + d.y * t - q.y - 1, o.z + d.z * t - q.z) > 0.9) continue;
+    if ((q.hp -= dmg) <= 0) { zombies = zombies.filter((z) => z !== q); c.rec.coins += 20; pushState(c.key); scheduleSave(); }
+    return true;
+  }
+  return false;
 }
 
 function handleCommand(ws, c, text) {
@@ -1203,6 +1250,12 @@ wss.on('connection', (ws) => {
 
     const w = W(c.dim);
     switch (m.t) {
+      case 'skin': {
+        const v = String(m.skin || '');
+        if (v.length < 20000 && /^(c:[0-9a-f]{6},[0-9a-f]{6}|data:image\/png;base64,[A-Za-z0-9+\/=]+)$/.test(v)) { c.skin = v; broadcast({ t: 'skin', id: c.id, skin: v }); }
+        for (const o of clients.values()) if (o !== c && o.skin) send(ws, { t: 'skin', id: o.id, skin: o.skin });
+        break;
+      }
       case 'chunks': {
         if (!Array.isArray(m.list) || m.list.length > 64) return;
         const centerX = Math.floor(c.pos.x / CHUNK), centerZ = Math.floor(c.pos.z / CHUNK);
@@ -1428,6 +1481,10 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); proc
 
 setInterval(tickScreens, 100);
 setInterval(tickFires, 500);
+setInterval(tickZombies, 200);
+setInterval(() => { // чары регенерации
+  for (const c of clients.values()) if (c.rec.health > 0 && c.rec.health < MAX_HEALTH && countOf(c.rec.inventory, 245)) { c.rec.health = Math.min(MAX_HEALTH, c.rec.health + 1); pushState(c.key); }
+}, 3000);
 buildSpawn(); // после объявления сохранения
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Сервер запущен: http://localhost:${PORT}`);
