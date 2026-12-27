@@ -805,6 +805,18 @@ function chatLine(m) {
 const adminAmounts = {};
 function renderAdmin() {
   const list = $('adminList'); list.innerHTML = '';
+  if (!$('promoForm')) {
+    const f = document.createElement('div');
+    f.id = 'promoForm';
+    f.onkeydown = (e) => e.stopPropagation(); // чтобы буквы не закрывали панель
+    f.innerHTML = '<b>Новый промокод</b><br><input placeholder="Название, например ПОДАРОК" maxlength="20"><br><input placeholder="Награда: админ 30 минут / 100 монет / алмаз 5"><br><button>Создать</button>';
+    const [code, reward] = f.querySelectorAll('input');
+    for (const i of [code, reward]) i.style.cssText = 'width:95%;padding:8px;margin:4px 0';
+    const b = f.querySelector('button'); b.style.cssText = 'padding:8px 16px';
+    b.onclick = () => send({ t: 'chat', text: `/promo create ${code.value.trim().replace(/\s+/g, '')} ${reward.value.trim()}` });
+    list.before(f);
+  }
+  $('promoForm').style.display = me?.owner ? '' : 'none';
   if (!adminPlayers.length) { list.textContent = 'Нет данных.'; return; }
   for (const p of adminPlayers) {
     const row = document.createElement('div'); row.className = 'arow';
