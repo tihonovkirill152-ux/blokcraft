@@ -385,21 +385,23 @@ function device(kind) {
   };
   const open = (url) => window.open(url, '_blank', 'noopener');
   const apps = {
-    '▶️ YouTube': () => {
-      const link = field('input', 'Вставьте ссылку на видео YouTube');
+    '▶️ Видео': () => {
+      const link = field('input', 'Ссылка на YouTube, VK Видео или Rutube');
       const view = document.createElement('div');
       btn(screen, 'Смотреть', () => {
-        const id = link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1];
-        view.textContent = id ? '' : 'Не похоже на ссылку YouTube';
+        const id = videoCode(link.value);
+        view.textContent = id ? '' : 'Не похоже на ссылку на видео';
         if (!id) return;
         const f = document.createElement('iframe');
-        f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1`;
+        f.src = videoSrc(id);
         f.allow = 'autoplay; encrypted-media; fullscreen';
         f.referrerPolicy = 'strict-origin-when-cross-origin';
         f.style.cssText = 'width:100%;aspect-ratio:16/9;border:0';
         view.appendChild(f);
       });
-      btn(screen, 'Найти на сайте YouTube', () => open('https://m.youtube.com'));
+      btn(screen, 'YouTube', () => open('https://m.youtube.com'));
+      btn(screen, 'VK Видео', () => open('https://vkvideo.ru'));
+      btn(screen, 'Rutube', () => open('https://rutube.ru'));
       screen.appendChild(view);
     },
     '🧮 Калькулятор': () => {
@@ -489,12 +491,26 @@ function gamepad(m) {
   document.body.appendChild(box);
   toast(m.side ? 'Вы играете справа' : 'Вы играете слева');
 }
+// код ролика: y: YouTube, r: Rutube, v: VK
+function videoCode(link) {
+  let m;
+  if ((m = link.match(/rutube\.ru\/(?:video\/(?:private\/)?|shorts\/|play\/embed\/)([0-9a-f]{32})/))) return 'r:' + m[1];
+  if ((m = link.match(/(?:vk\.com|vk\.ru|vkvideo\.ru).*?(?:video|clip)(-?\d+_\d+)/))) return 'v:' + m[1];
+  if ((m = link.match(/(?:youtu\.be\/|youtube\.com\/.*?(?:v=|shorts\/|live\/))([\w-]{11})/))) return 'y:' + m[1];
+  return '';
+}
+function videoSrc(code, t = 0) {
+  const id = code.slice(2);
+  if (code[0] === 'r') return `https://rutube.ru/play/embed/${id}/?t=${t}&autoplay=1`;
+  if (code[0] === 'v') { const [oid, vid] = id.split('_'); return `https://vk.com/video_ext.php?oid=${oid}&id=${vid}&autoplay=1&t=${t}s`; }
+  return `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&start=${t}`;
+}
 function setVideo(s, id = '', t = 0) {
   if ((s.video || '') === id) return;
   s.video = id; s.frame?.remove(); s.frame = null;
   if (!id) return;
   const f = document.createElement('iframe');
-  f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&start=${t}`;
+  f.src = videoSrc(id, t);
   f.allow = 'autoplay; encrypted-media; fullscreen';
   f.referrerPolicy = 'strict-origin-when-cross-origin';
   f.style.cssText = 'position:fixed;border:0;z-index:1;display:none';
@@ -516,13 +532,13 @@ function placeVideos() {
 function remote() {
   market('Пульт', []);
   const box = $('market');
-  box.lastChild.textContent = 'Ссылка на видео YouTube:';
+  box.lastChild.textContent = 'Ссылка на YouTube, VK Видео или Rutube:';
   box.onkeydown = (e) => e.stopPropagation();
   const link = document.createElement('input');
   link.style.cssText = 'display:block;width:95%;padding:8px;margin:6px 0'; box.appendChild(link);
   const cmd = (text) => { send({ t: 'chat', text }); closeUI(); };
   for (const [label, fn] of [
-    ['▶️ Включить на экране', () => cmd(`/pad yt ${link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1] || 'x'}`)],
+    ['▶️ Включить на экране', () => cmd(`/pad yt ${videoCode(link.value) || 'x'}`)],
     ['⏹ Выключить', () => cmd('/pad yt stop')],
     ['🎮 Игры', () => cmd('/play game')],
   ]) {
