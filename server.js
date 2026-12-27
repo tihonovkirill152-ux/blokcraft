@@ -699,7 +699,41 @@ function explode(w, c, p) {
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
 const SHOP = { ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
-function buy(c, name, reply) {
+// аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
+function sendAuction(ws, c) {
+  const lots = [];
+  for (const [key, p] of Object.entries(players)) for (const l of p.lots || []) lots.push({ uid: l.uid, seller: p.nick, id: l.stack.id, n: l.stack.n, price: l.price, mine: key === c.key });
+  send(ws, { t: 'ayk', lots, coins: c.rec.coins });
+}
+function auction(ws, c, parts, reply) {
+  const act = parts[1], num = Number(parts[2]), inv = c.rec.inventory;
+  const free = () => [...inv.hotbar, ...inv.slots].some((s) => !s);
+  if (act === 'sell') {
+    const sel = c.rec.sel | 0, item = inv.hotbar[sel];
+    if (c.rec.creative) return reply('В креативе продавать нельзя', 'error');
+    if (!item) return reply('Возьмите предмет в руку', 'error');
+    if (!Number.isInteger(num) || num < 1 || num > 1000000) return reply('Цена: от 1 до 1000000', 'error');
+    if ((c.rec.lots || []).length >= 5) return reply('Не больше 5 лотов', 'error');
+    (c.rec.lots || (c.rec.lots = [])).push({ uid: Date.now(), stack: item, price: num });
+    inv.hotbar[sel] = null;
+  } else if (act === 'buy' || act === 'cancel') {
+    const [key, p] = Object.entries(players).find(([, q]) => (q.lots || []).some((l) => l.uid === num)) || [];
+    if (!p) return reply('Лот уже продан или снят', 'error');
+    const lot = p.lots.find((l) => l.uid === num);
+    if ((act === 'cancel') !== (key === c.key)) return reply('Нельзя', 'error');
+    if (!free()) return reply('Инвентарь полон', 'error');
+    if (act === 'buy') {
+      if (c.rec.coins < lot.price) return reply('Не хватает монет', 'error');
+      c.rec.coins -= lot.price; p.coins += lot.price; pushState(key);
+    }
+    inv.hotbar.includes(null) ? (inv.hotbar[inv.hotbar.indexOf(null)] = lot.stack) : (inv.slots[inv.slots.findIndex((s) => !s)] = lot.stack);
+    p.lots.splice(p.lots.indexOf(lot), 1);
+  }
+  if (act) { pushInv(ws, c.rec); pushState(c.key); scheduleSave(); }
+  sendAuction(ws, c);
+}
+function buy(c, name, reply, ws) {
+  if (!name) return send(ws, { t: 'shop', items: Object.entries(SHOP).map(([k, [id, n, price]]) => ({ k, id, n, price })) });
   if (!Object.hasOwn(SHOP, name)) return reply('Магазин: ' + Object.entries(SHOP).map(([k, v]) => `/buy ${k} — ${v[2]} монет`).join(', '));
   const [id, n, price] = SHOP[name];
   if (!c.rec.owner && c.rec.coins < price) return reply('Не хватает монет', 'error');
@@ -717,9 +751,10 @@ function handleCommand(ws, c, text) {
   const parseDim = (s) => ({ overworld: 'overworld', world: 'overworld', мир: 'overworld', nether: 'nether', ад: 'nether', hell: 'nether', end: 'end', энд: 'end' }[String(s || '').toLowerCase()]);
   switch (cmd) {
     case 'promo': case 'kill': case 'clear': ownerCommand(ws, c, cmd, parts, reply); break;
-    case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply); break;
+    case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply, ws); break;
+    case 'ayk': auction(ws, c, parts, reply); break;
     case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
+      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
       break;
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
