@@ -466,8 +466,31 @@ function device(kind) {
     '🎵 TikTok': () => open('https://www.tiktok.com'),
     '👥 VK': () => open('https://vk.com'),
   };
-  for (const [name, run] of Object.entries(apps)) btn(box, name, () => { screen.textContent = ''; run(); });
-  box.appendChild(screen);
+  // корпус устройства, строка состояния, значки и кнопка «домой»
+  const phone = kind.includes('Телефон') || kind.includes('Galaxy') || kind.includes('iPhone');
+  const body = { 'Samsung Galaxy 11': '#484c50', 'iPhone 18': '#801830', 'Компьютер': '#999', 'Телевизор': '#111' }[kind] || '#222';
+  box.firstChild.remove();
+  box.style.cssText = `position:fixed;z-index:100;left:50%;top:2%;bottom:2%;transform:translateX(-50%);width:${phone ? 'min(92vw,380px)' : 'min(96vw,720px)'};display:flex;flex-direction:column;border:10px solid ${body};border-radius:${kind === 'Компьютер' || kind === 'Телевизор' ? 8 : 32}px;background:linear-gradient(160deg,#24305e,#5b2a6e);color:#fff;overflow:hidden`;
+  const bar = document.createElement('div');
+  bar.style.cssText = 'display:flex;justify-content:space-between;padding:6px 16px;font-size:14px;background:#0006';
+  bar.append(new Date().toTimeString().slice(0, 5), kind, '📶 🔋');
+  const grid = document.createElement('div');
+  grid.style.cssText = `display:grid;grid-template-columns:repeat(${phone ? 4 : 6},1fr);gap:10px;padding:12px;overflow:auto`;
+  screen.style.cssText = 'flex:1;overflow:auto;padding:10px;display:none';
+  const show = (app) => { grid.style.display = app ? 'none' : 'grid'; screen.style.display = app ? '' : 'none'; screen.textContent = ''; };
+  for (const [name, run] of Object.entries(apps)) {
+    const [icon, ...label] = name.split(' ');
+    const b = btn(grid, '', () => { show(true); run(); });
+    b.style.cssText = 'background:none;border:0;color:#fff;font-size:12px;padding:0';
+    const i = document.createElement('div'); i.textContent = icon;
+    i.style.cssText = 'font-size:28px;background:#fff3;border-radius:14px;padding:8px 0;margin-bottom:4px';
+    b.append(i, label.join(' '));
+  }
+  const nav = document.createElement('div');
+  nav.style.cssText = 'display:flex;justify-content:center;gap:40px;background:#0006;margin-top:auto';
+  btn(nav, '⌂ Домой', () => show(false));
+  btn(nav, '✖ Выключить', () => closeUI());
+  box.append(bar, grid, screen, nav);
 }
 const tvs = new Map();
 function drawScreen(m) {
@@ -607,7 +630,8 @@ function runGame(url) {
   const box = $('market');
   if (!box) return;
   box.textContent = '';
-  box.style.inset = '2%';
+  box.style.cssText = 'position:fixed;inset:0;z-index:100;background:#000';
+  box.animate([{ transform: 'scale(0.2)' }, { transform: 'scale(1)' }], { duration: 350, easing: 'ease-out' });
   const close = document.createElement('button');
   close.textContent = '✖ Выйти из игры'; close.style.cssText = 'padding:8px 14px;font-size:16px';
   close.onclick = () => closeUI();
@@ -615,7 +639,7 @@ function runGame(url) {
   f.src = url;
   f.sandbox = 'allow-scripts allow-same-origin allow-pointer-lock allow-forms';
   f.allow = 'autoplay; fullscreen; gamepad';
-  f.style.cssText = 'display:block;width:100%;height:calc(100% - 48px);border:0;background:#fff';
+  f.style.cssText = 'display:block;width:100%;height:calc(100% - 44px);border:0;background:#fff';
   box.append(close, f);
 }
 function homes(m) {
@@ -741,7 +765,8 @@ function doPlace(t) {
     if (t.id === B.DESK) { device('Компьютер'); placeCooldown = 0.6; return; }
   }
   const held = heldId();
-  if (held === 234) { device('Телефон'); placeCooldown = 0.6; return; }
+  const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
+  if (gadget) { device(gadget); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
