@@ -336,6 +336,34 @@ const crackTex = crackTextures().map((c) => { const t = new THREE.CanvasTexture(
 const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.006, 1.006, 1.006), new THREE.MeshBasicMaterial({ map: crackTex[0], transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
 crackMesh.visible = false; scene.add(crackMesh);
 const shotEffects = [];
+function market(title, rows, sell) {
+  if (uiOpen) closeUI();
+  uiOpen = 'shop';
+  if (document.pointerLockElement) document.exitPointerLock();
+  const box = document.createElement('div');
+  box.id = 'market';
+  box.style.cssText = 'position:fixed;inset:6% 10%;z-index:100;overflow:auto;background:#222e;color:#fff;border:3px solid #888;padding:12px;font-size:16px';
+  const add = (parent, tag, text, onclick) => {
+    const e = document.createElement(tag); e.textContent = text || ''; if (onclick) e.onclick = onclick;
+    if (tag === 'button') e.style.cssText = 'padding:8px 14px;margin:4px;font-size:16px';
+    parent.appendChild(e); return e;
+  };
+  add(box, 'button', '✖ Закрыть', () => closeUI());
+  add(box, 'h3', title);
+  if (sell) {
+    const price = add(box, 'input');
+    price.type = 'number'; price.min = 1; price.placeholder = 'Цена'; price.style.cssText = 'width:100px;padding:8px';
+    add(box, 'button', 'Выставить предмет из руки', () => send({ t: 'chat', text: `/ayk sell ${price.value}` }));
+  }
+  if (!rows.length) add(box, 'p', 'Пока пусто');
+  for (const [label, action, cmd] of rows) {
+    const row = add(box, 'div');
+    row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;border-top:1px solid #555';
+    add(row, 'span', label);
+    add(row, 'button', action, () => send({ t: 'chat', text: cmd }));
+  }
+  document.body.appendChild(box);
+}
 function showShot(m) {
   const geometry = new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(m.from.x, m.from.y, m.from.z),
@@ -829,6 +857,7 @@ function openUI(name) {
 }
 function closeUI(relock = true) {
   const was = uiOpen; uiOpen = null;
+  $('market')?.remove();
   if (was === 'inv') send({ t: 'invClose' });
   workOpen = false;
   $('chat').classList.remove('open'); $('chatInput').classList.add('hidden'); $('chatInput').value = ''; $('chatInput').blur();
@@ -1004,6 +1033,8 @@ function handle(m, nick) {
     case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
     case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
     case 'shot': showShot(m); break;
+    case 'shop': market('Магазин', m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])); break;
+    case 'ayk': market(`Аукцион · у вас ${m.coins} 🪙`, m.lots.map((l) => [`${itemName(l.id)} ×${l.n} — ${l.price} 🪙 (${l.seller})`, l.mine ? 'Снять' : 'Купить', `/ayk ${l.mine ? 'cancel' : 'buy'} ${l.uid}`]), true); break;
     case 'mobs': showMobs(m); break;
     case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
     case 'armor': { const r = remotes.get(m.id); if (r) { r.armor = m.armor; applyAvatarArmor(r.av, m.armor); } break; }
