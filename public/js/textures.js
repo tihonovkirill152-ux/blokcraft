@@ -211,6 +211,7 @@ export function toolIcon(id) {
   if (egg) { for (let y = 2; y < 14; y++) { const w = y < 4 ? 2 : y < 6 ? 3 : y < 12 ? 4 : 3; for (let x = 8 - w; x < 8 + w; x++) px(ctx, x, y, (x * 3 + y * 5) % 11 ? egg : [70, 60, 60]); } }
   else if (id === 226 || id === 227) { const col = id === 226 ? [60, 160, 70] : [160, 80, 45]; for (const x of [4, 7, 10]) for (let y = 2; y < 14; y++) { px(ctx, x, y, y < 6 ? col : [225, 185, 60]); px(ctx, x + 1, y, y < 6 ? col : [180, 140, 40]); } }
   else if (id === 229) { for (let y = 2; y < 15; y++) for (let x = 2; x < 14; x++) if (!(y < 5 && x > 5 && x < 10) && !(y > 6 && (x < 4 || x > 11))) px(ctx, x, y, [[75, 95, 45], [105, 110, 60], [60, 55, 35]][(x * 7 + y * 3 + (x >> 2)) % 3]); }
+  else if (id === 230) { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) px(ctx, x, y, [45, 45, 52]); px(ctx, 7, 3, [230, 50, 50]); for (const y of [6, 8, 10, 12]) for (const x of [6, 9]) px(ctx, x, y, [200, 200, 205]); }
   else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }
   else if (id === I.STICK) { handle(ctx, 4, 13, 11, 4, MAT.stick); }

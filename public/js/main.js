@@ -445,13 +445,23 @@ function drawScreen(m) {
     tvs.set(m.id, s = { canvas, tex, mesh });
   }
   clearTimeout(s.timer); // экран исчезает, если сервер перестал о нём сообщать
-  s.timer = setTimeout(() => { scene.remove(s.mesh); s.tex.dispose(); tvs.delete(m.id); }, 3000);
+  setVideo(s, m.video, m.vt);
+  s.timer = setTimeout(() => { setVideo(s, ''); scene.remove(s.mesh); s.tex.dispose(); tvs.delete(m.id); }, 3000);
   const g = s.canvas.getContext('2d');
   g.fillStyle = '#05101f'; g.fillRect(0, 0, 320, 200);
   g.fillStyle = '#fff'; g.font = '24px monospace'; g.textAlign = 'center';
   g.fillText(`${m.score[0]} : ${m.score[1]}`, 160, 28);
-  g.fillRect(8, m.p[0] * 200 - 24, 8, 48); g.fillRect(304, m.p[1] * 200 - 24, 8, 48);
-  g.fillRect(m.ball[0] * 320 - 5, m.ball[1] * 200 - 5, 10, 10);
+  if (m.game === 'race') {
+    g.fillRect(159, 40, 3, 160);
+    for (let i = 0; i < 2; i++) {
+      g.fillStyle = i ? '#35c759' : '#ffcc00'; g.fillRect(i * 160 + m.p[i] * 160 - 14, 160, 28, 36);
+      if (m.obs[i][1] >= 0) { g.fillStyle = '#ff3b30'; g.fillRect(i * 160 + m.obs[i][0] * 160 - 14, m.obs[i][1] * 190, 28, 24); }
+    }
+    g.fillStyle = '#fff';
+  } else {
+    g.fillRect(8, m.p[0] * 200 - 24, 8, 48); g.fillRect(304, m.p[1] * 200 - 24, 8, 48);
+    g.fillRect(m.ball[0] * 320 - 5, m.ball[1] * 200 - 5, 10, 10);
+  }
   if (!m.active) g.fillText('Нажмите, чтобы играть', 160, 170);
   s.tex.needsUpdate = true;
 }
@@ -462,10 +472,11 @@ function gamepad(m) {
   box.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:90;display:flex;gap:12px;touch-action:none';
   for (const ev of ['touchstart', 'touchmove', 'mousedown']) box.addEventListener(ev, (e) => e.stopPropagation());
   const pad = (v) => send({ t: 'chat', text: `/pad ${m.id} ${v}` });
-  for (const [label, v] of [['▲', -1], ['▼', 1], ['✖', 'leave']]) {
+  for (const [label, v] of [['🏓', 'pong'], ['🏎️', 'race'], ['▲◀', -1], ['▼▶', 1], ['✖', 'leave']]) {
     const b = document.createElement('button'); b.textContent = label;
     b.style.cssText = 'font-size:30px;padding:14px 22px;user-select:none';
     if (v === 'leave') b.onclick = () => { pad(v); box.remove(); };
+    else if (typeof v === 'string') b.onclick = () => pad(v);
     else {
       b.onpointerdown = (e) => { e.stopPropagation(); pad(v); };
       b.onpointerup = b.onpointercancel = b.onpointerleave = () => pad(0);
@@ -474,6 +485,47 @@ function gamepad(m) {
   }
   document.body.appendChild(box);
   toast(m.side ? 'Вы играете справа' : 'Вы играете слева');
+}
+function setVideo(s, id = '', t = 0) {
+  if ((s.video || '') === id) return;
+  s.video = id; s.frame?.remove(); s.frame = null;
+  if (!id) return;
+  const f = document.createElement('iframe');
+  f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&start=${t}`;
+  f.allow = 'autoplay; encrypted-media; fullscreen';
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
+  f.style.cssText = 'position:fixed;border:0;z-index:1;display:none';
+  document.body.appendChild(f); s.frame = f;
+}
+// ролик рисуется поверх того места, где экран виден в кадре
+const corner = new THREE.Vector3();
+function placeVideos() {
+  for (const s of tvs.values()) {
+    if (!s.frame) continue;
+    const pts = [[-4, -2.5], [4, -2.5], [-4, 2.5], [4, 2.5]].map(([x, y]) => s.mesh.localToWorld(corner.set(x, y, 0)).project(camera).clone());
+    const show = camera.position.distanceTo(s.mesh.position) < 20 && pts.every((p) => p.z < 1);
+    s.frame.style.display = show ? '' : 'none';
+    if (!show) continue;
+    const xs = pts.map((p) => (p.x + 1) / 2 * innerWidth), ys = pts.map((p) => (1 - p.y) / 2 * innerHeight);
+    Object.assign(s.frame.style, { left: Math.min(...xs) + 'px', top: Math.min(...ys) + 'px', width: Math.max(...xs) - Math.min(...xs) + 'px', height: Math.max(...ys) - Math.min(...ys) + 'px' });
+  }
+}
+function remote() {
+  market('Пульт', []);
+  const box = $('market');
+  box.lastChild.textContent = 'Ссылка на видео YouTube:';
+  box.onkeydown = (e) => e.stopPropagation();
+  const link = document.createElement('input');
+  link.style.cssText = 'display:block;width:95%;padding:8px;margin:6px 0'; box.appendChild(link);
+  const cmd = (text) => { send({ t: 'chat', text }); closeUI(); };
+  for (const [label, fn] of [
+    ['▶️ Включить на экране', () => cmd(`/pad yt ${link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1] || 'x'}`)],
+    ['⏹ Выключить', () => cmd('/pad yt stop')],
+    ['🎮 Игры', () => cmd('/play game')],
+  ]) {
+    const b = document.createElement('button'); b.textContent = label; b.onclick = fn;
+    b.style.cssText = 'padding:10px;margin:4px;font-size:16px'; box.appendChild(b);
+  }
 }
 function homes(m) {
   market('Дома', []);
@@ -587,6 +639,7 @@ function doBreak(t) {
   swing = 1;
 }
 function doPlace(t) {
+  if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
   if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
   if (t.id === 39) { device('Компьютер'); placeCooldown = 0.6; return; }
   if (t.id === B.FURNACE) { send({ t: 'chat', text: '/furnace' }); placeCooldown = 0.6; return; }
@@ -1418,6 +1471,7 @@ function frame(now) {
   }
   scene.userData.clouds.offset.x += dt * 0.002;
   updateNight();
+  placeVideos();
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
     b.t += rdt;
