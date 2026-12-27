@@ -404,6 +404,14 @@ function device(kind) {
       btn(screen, 'Rutube', () => open('https://rutube.ru'));
       screen.appendChild(view);
     },
+    '🌐 MineGoogle': () => {
+      const q = field('input', 'Поиск или адрес сайта');
+      const url = () => {
+        const v = q.value.trim();
+        return /^(https?:\/\/)?[^\s/]+\.[a-zа-я]{2,}(\/\S*)?$/i.test(v) ? 'https://' + v.replace(/^https?:\/\//i, '') : 'https://www.google.com/search?q=' + encodeURIComponent(v);
+      };
+      btn(screen, '🔍 Найти / открыть', () => { if (q.value.trim()) open(url()); });
+    },
     '🧮 Калькулятор': () => {
       const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
       btn(screen, '=', () => {
@@ -430,14 +438,6 @@ function device(kind) {
   };
   for (const [name, run] of Object.entries(apps)) btn(box, name, () => { screen.textContent = ''; run(); });
   box.appendChild(screen);
-}
-function phoneButton() {
-  if ($('phoneBtn')) return;
-  const b = document.createElement('button');
-  b.id = 'phoneBtn'; b.textContent = '📱';
-  b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:24px;padding:8px 12px';
-  b.onclick = () => device('Телефон');
-  document.body.appendChild(b);
 }
 const tvs = new Map();
 function drawScreen(m) {
@@ -685,6 +685,7 @@ function doBreak(t) {
 }
 function doPlace(t) {
   const held = heldId();
+  if (held === 234) { device('Телефон'); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
@@ -1061,6 +1062,19 @@ function renderAdmin() {
     list.before(f);
   }
   $('promoForm').style.display = me?.owner ? '' : 'none';
+  if (!$('abuseForm')) {
+    const f = document.createElement('div');
+    f.id = 'abuseForm';
+    f.innerHTML = '<b>Админ абьюз</b><br><input type="number" min="1" max="180" placeholder="На сколько минут"> <button>Запустить</button> <button>Стоп</button>';
+    f.onkeydown = (e) => e.stopPropagation();
+    const time = f.querySelector('input'), [start, stop] = f.querySelectorAll('button');
+    time.style.cssText = 'width:45%;padding:8px';
+    for (const b of [start, stop]) b.style.cssText = 'padding:8px 12px';
+    start.onclick = () => send({ t: 'chat', text: `/abuse ${time.value}` });
+    stop.onclick = () => send({ t: 'chat', text: '/abuse stop' });
+    list.before(f);
+  }
+  $('abuseForm').style.display = me?.owner ? '' : 'none';
   if (!adminPlayers.length) { list.textContent = 'Нет данных.'; return; }
   for (const p of adminPlayers) {
     const row = document.createElement('div'); row.className = 'arow';
@@ -1269,7 +1283,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': phoneButton(); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
