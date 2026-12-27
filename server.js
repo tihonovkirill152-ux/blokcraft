@@ -307,6 +307,7 @@ function findClient(c) { return [...clients].find(([, x]) => x === c) || [null, 
 function hurt(c, raw, cause) {
   if (!c || c.rec.creative) return false;
   ensureInv(c.rec);
+  if (countOf(c.rec.inventory, 229)) raw = Math.ceil(raw * 0.4); // военная броня
   const now = Date.now();
   if (now - (c.lastHurt || 0) < 450) return false;
   const dmg = damageAfterArmor(raw, c.rec.inventory);
@@ -777,7 +778,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -892,6 +893,7 @@ function handleCommand(ws, c, text) {
     case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply, ws); break;
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
+    case 'phone': send(ws, { t: 'device', kind: 'Телефон' }); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь':
       reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
