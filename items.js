@@ -130,10 +130,10 @@ export function stack(id, n = 1, dur) {
   return st;
 }
 
-Object.assign(ITEMS, { [I.BULLET]: { name: 'Патроны пистолета' }, 226: { name: 'Патроны винтовки' }, 227: { name: 'Патроны AK-47' }, 228: { name: 'Ракета базуки' }, 229: { name: 'Военная броня' }, 230: { name: 'Пульт' }, 231: { name: 'Хлеб' }, 232: { name: 'Жареное мясо' }, 233: { name: 'Машина' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' } });
+Object.assign(ITEMS, { [I.BULLET]: { name: 'Патроны пистолета' }, 226: { name: 'Патроны винтовки' }, 227: { name: 'Патроны AK-47' }, 228: { name: 'Ракета базуки' }, 229: { name: 'Военная броня' }, 230: { name: 'Пульт' }, 231: { name: 'Хлеб' }, 232: { name: 'Жареное мясо' }, 233: { name: 'Машина' }, 234: { name: 'Телефон' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' } });
 
 export const GIVEABLE = [
-  I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
+  I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
   I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD,
   I.STONE_PICK, I.STONE_AXE, I.STONE_SHOVEL, I.STONE_SWORD,
   I.IRON_PICK, I.IRON_AXE, I.IRON_SHOVEL, I.IRON_SWORD,
@@ -633,7 +633,7 @@ export const CREATIVE_TABS = [
   { id: 'blocks', name: 'Блоки', ids: PLACEABLE },
   { id: 'tools', name: 'Инструменты', ids: TOOLS },
   { id: 'armor', name: 'Броня', ids: ARMORS },
-  { id: 'items', name: 'Предметы', ids: [I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
+  { id: 'items', name: 'Предметы', ids: [I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
 ];
 
 export function registerModItems(definitions) {

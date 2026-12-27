@@ -385,22 +385,32 @@ function device(kind) {
   };
   const open = (url) => window.open(url, '_blank', 'noopener');
   const apps = {
-    '▶️ YouTube': () => {
-      const link = field('input', 'Вставьте ссылку на видео YouTube');
+    '▶️ Видео': () => {
+      const link = field('input', 'Ссылка на YouTube, VK Видео или Rutube');
       const view = document.createElement('div');
       btn(screen, 'Смотреть', () => {
-        const id = link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1];
-        view.textContent = id ? '' : 'Не похоже на ссылку YouTube';
+        const id = videoCode(link.value);
+        view.textContent = id ? '' : 'Не похоже на ссылку на видео';
         if (!id) return;
         const f = document.createElement('iframe');
-        f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1`;
+        f.src = videoSrc(id);
         f.allow = 'autoplay; encrypted-media; fullscreen';
         f.referrerPolicy = 'strict-origin-when-cross-origin';
         f.style.cssText = 'width:100%;aspect-ratio:16/9;border:0';
         view.appendChild(f);
       });
-      btn(screen, 'Найти на сайте YouTube', () => open('https://m.youtube.com'));
+      btn(screen, 'YouTube', () => open('https://m.youtube.com'));
+      btn(screen, 'VK Видео', () => open('https://vkvideo.ru'));
+      btn(screen, 'Rutube', () => open('https://rutube.ru'));
       screen.appendChild(view);
+    },
+    '🌐 MineGoogle': () => {
+      const q = field('input', 'Поиск или адрес сайта');
+      const url = () => {
+        const v = q.value.trim();
+        return /^(https?:\/\/)?[^\s/]+\.[a-zа-я]{2,}(\/\S*)?$/i.test(v) ? 'https://' + v.replace(/^https?:\/\//i, '') : 'https://www.google.com/search?q=' + encodeURIComponent(v);
+      };
+      btn(screen, '🔍 Найти / открыть', () => { if (q.value.trim()) open(url()); });
     },
     '🧮 Калькулятор': () => {
       const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
@@ -428,14 +438,6 @@ function device(kind) {
   };
   for (const [name, run] of Object.entries(apps)) btn(box, name, () => { screen.textContent = ''; run(); });
   box.appendChild(screen);
-}
-function phoneButton() {
-  if ($('phoneBtn')) return;
-  const b = document.createElement('button');
-  b.id = 'phoneBtn'; b.textContent = '📱';
-  b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:24px;padding:8px 12px';
-  b.onclick = () => device('Телефон');
-  document.body.appendChild(b);
 }
 const tvs = new Map();
 function drawScreen(m) {
@@ -489,12 +491,26 @@ function gamepad(m) {
   document.body.appendChild(box);
   toast(m.side ? 'Вы играете справа' : 'Вы играете слева');
 }
+// код ролика: y: YouTube, r: Rutube, v: VK
+function videoCode(link) {
+  let m;
+  if ((m = link.match(/rutube\.ru\/(?:video\/(?:private\/)?|shorts\/|play\/embed\/)([0-9a-f]{32})/))) return 'r:' + m[1];
+  if ((m = link.match(/(?:vk\.com|vk\.ru|vkvideo\.ru).*?(?:video|clip)(-?\d+_\d+)/))) return 'v:' + m[1];
+  if ((m = link.match(/(?:youtu\.be\/|youtube\.com\/.*?(?:v=|shorts\/|live\/))([\w-]{11})/))) return 'y:' + m[1];
+  return '';
+}
+function videoSrc(code, t = 0) {
+  const id = code.slice(2);
+  if (code[0] === 'r') return `https://rutube.ru/play/embed/${id}/?t=${t}&autoplay=1`;
+  if (code[0] === 'v') { const [oid, vid] = id.split('_'); return `https://vk.com/video_ext.php?oid=${oid}&id=${vid}&autoplay=1&t=${t}s`; }
+  return `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&start=${t}`;
+}
 function setVideo(s, id = '', t = 0) {
   if ((s.video || '') === id) return;
   s.video = id; s.frame?.remove(); s.frame = null;
   if (!id) return;
   const f = document.createElement('iframe');
-  f.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&start=${t}`;
+  f.src = videoSrc(id, t);
   f.allow = 'autoplay; encrypted-media; fullscreen';
   f.referrerPolicy = 'strict-origin-when-cross-origin';
   f.style.cssText = 'position:fixed;border:0;z-index:1;display:none';
@@ -516,13 +532,13 @@ function placeVideos() {
 function remote() {
   market('Пульт', []);
   const box = $('market');
-  box.lastChild.textContent = 'Ссылка на видео YouTube:';
+  box.lastChild.textContent = 'Ссылка на YouTube, VK Видео или Rutube:';
   box.onkeydown = (e) => e.stopPropagation();
   const link = document.createElement('input');
   link.style.cssText = 'display:block;width:95%;padding:8px;margin:6px 0'; box.appendChild(link);
   const cmd = (text) => { send({ t: 'chat', text }); closeUI(); };
   for (const [label, fn] of [
-    ['▶️ Включить на экране', () => cmd(`/pad yt ${link.value.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1] || 'x'}`)],
+    ['▶️ Включить на экране', () => cmd(`/pad yt ${videoCode(link.value) || 'x'}`)],
     ['⏹ Выключить', () => cmd('/pad yt stop')],
     ['🎮 Игры', () => cmd('/play game')],
   ]) {
@@ -669,6 +685,7 @@ function doBreak(t) {
 }
 function doPlace(t) {
   const held = heldId();
+  if (held === 234) { device('Телефон'); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
@@ -1045,6 +1062,19 @@ function renderAdmin() {
     list.before(f);
   }
   $('promoForm').style.display = me?.owner ? '' : 'none';
+  if (!$('abuseForm')) {
+    const f = document.createElement('div');
+    f.id = 'abuseForm';
+    f.innerHTML = '<b>Админ абьюз</b><br><input type="number" min="1" max="180" placeholder="На сколько минут"> <button>Запустить</button> <button>Стоп</button>';
+    f.onkeydown = (e) => e.stopPropagation();
+    const time = f.querySelector('input'), [start, stop] = f.querySelectorAll('button');
+    time.style.cssText = 'width:45%;padding:8px';
+    for (const b of [start, stop]) b.style.cssText = 'padding:8px 12px';
+    start.onclick = () => send({ t: 'chat', text: `/abuse ${time.value}` });
+    stop.onclick = () => send({ t: 'chat', text: '/abuse stop' });
+    list.before(f);
+  }
+  $('abuseForm').style.display = me?.owner ? '' : 'none';
   if (!adminPlayers.length) { list.textContent = 'Нет данных.'; return; }
   for (const p of adminPlayers) {
     const row = document.createElement('div'); row.className = 'arow';
@@ -1253,7 +1283,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': phoneButton(); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
