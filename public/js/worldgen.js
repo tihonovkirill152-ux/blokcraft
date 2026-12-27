@@ -35,7 +35,7 @@ export const BLOCKS = [
   { name: 'Шерсть', solid: true, tex: [15, 15, 15], hardness: 0.6 },
   { name: 'Золотой блок', solid: true, tex: [16, 16, 16], hardness: 2.5, tool: 'pickaxe', needTool: 'pickaxe' },
   { name: 'Угольная руда', solid: true, tex: [17, 17, 17], hardness: 1.5, tool: 'pickaxe', needTool: 'pickaxe', drop: 130 }, // I.COAL
-  { name: 'Железная руда', solid: true, tex: [18, 18, 18], hardness: 1.8, tool: 'pickaxe', needTool: 'pickaxe', drop: 131, minTier: 'stone' },
+  { name: 'Железная руда', solid: true, tex: [18, 18, 18], hardness: 1.8, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'stone' },
   { name: 'Алмазная руда', solid: true, tex: [19, 19, 19], hardness: 2.5, tool: 'pickaxe', needTool: 'pickaxe', drop: 132, minTier: 'iron' },
   { name: 'Адский камень', solid: true, tex: [20, 20, 20], hardness: 0.4, tool: 'pickaxe' },
   { name: 'Песок душ', solid: true, tex: [21, 21, 21], hardness: 0.5, tool: 'shovel' },
@@ -47,7 +47,7 @@ export const BLOCKS = [
   { name: 'Портал в Ад', solid: false, transparent: true, portal: 'nether', tex: [27, 27, 27] },
   { name: 'Портал в Энд', solid: false, transparent: true, portal: 'end', tex: [28, 28, 28] },
   { name: 'Верстак', solid: true, tex: [30, 9, 29], hardness: 2.5, tool: 'axe' },
-  { name: 'Золотая руда', solid: true, tex: [31, 31, 31], hardness: 1.8, tool: 'pickaxe', needTool: 'pickaxe', drop: 133, minTier: 'iron' },
+  { name: 'Золотая руда', solid: true, tex: [31, 31, 31], hardness: 1.8, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'iron' },
   { name: 'Древние обломки', solid: true, tex: [32, 32, 32], hardness: 30, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'diamond' },
   { name: 'Незеритовый блок', solid: true, tex: [33, 33, 33], hardness: 50, tool: 'pickaxe', needTool: 'pickaxe', minTier: 'diamond' },
   { name: 'Кровать', solid: true, tex: [34, 8, 35], hardness: 0.5, tool: 'axe' },

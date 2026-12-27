@@ -364,6 +364,34 @@ function market(title, rows, sell) {
   }
   document.body.appendChild(box);
 }
+function homes(m) {
+  market('Дома', []);
+  const box = $('market');
+  box.lastChild.textContent = 'На сколько дней (1–30):';
+  const days = document.createElement('input');
+  days.type = 'number'; days.min = 1; days.max = 30; days.value = 1; days.style.cssText = 'width:80px;padding:8px';
+  days.onkeydown = (e) => e.stopPropagation();
+  box.appendChild(days);
+  const buttons = m.items.map((h) => {
+    const b = document.createElement('button');
+    b.style.cssText = 'display:block;width:100%;padding:10px;margin:6px 0;font-size:16px';
+    b.onclick = () => { send({ t: 'chat', text: `/house ${h.k} ${days.value}` }); closeUI(); };
+    box.appendChild(b);
+    return [b, h];
+  });
+  days.oninput = () => { for (const [b, h] of buttons) b.textContent = `${h.name}: ${m.free ? 'бесплатно' : h.price * (+days.value || 0) + ' 🪙'}`; };
+  days.oninput();
+}
+// сутки: 10 минут день, 10 минут ночь, одинаково у всех игроков
+const DAY_SKY = SKY.clone(), NIGHT_SKY = new THREE.Color(0x070b1c), skyNow = SKY.clone();
+function updateNight() {
+  const t = (Date.now() / 1000) % 1200;
+  const k = currentDim === 'overworld' ? Math.max(0, Math.min(1, (t - 600) / 20, (1200 - t) / 20)) : 0;
+  matSolid.color.setScalar(1 - 0.7 * k); matWater.color.setScalar(1 - 0.7 * k);
+  if (currentDim !== 'overworld') return;
+  skyNow.copy(DAY_SKY).lerp(NIGHT_SKY, k);
+  scene.background = skyNow; scene.fog.color.copy(skyNow);
+}
 function showShot(m) {
   const geometry = new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(m.from.x, m.from.y, m.from.z),
@@ -448,6 +476,7 @@ function doBreak(t) {
   swing = 1;
 }
 function doPlace(t) {
+  if (t.id === B.FURNACE) { send({ t: 'chat', text: '/furnace' }); placeCooldown = 0.6; return; }
   const id = heldId();
   if (t.id === B.CRAFTING_TABLE || t.id === B.PORTAL || t.id === B.END_PORTAL || ITEMS[id] || !PLACEABLE.includes(id)) {
     send({ t: 'use', x: t.x, y: t.y, z: t.z, item: id });
@@ -1045,7 +1074,9 @@ function handle(m, nick) {
     case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
     case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
     case 'shot': showShot(m); break;
-    case 'shop': market('Магазин', m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])); break;
+    case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
+    case 'homes': homes(m); break;
+    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
     case 'ayk': market(`Аукцион · у вас ${m.coins} 🪙`, m.lots.map((l) => [`${itemName(l.id)} ×${l.n} — ${l.price} 🪙 (${l.seller})`, l.mine ? 'Снять' : 'Купить', `/ayk ${l.mine ? 'cancel' : 'buy'} ${l.uid}`]), true); break;
     case 'mobs': showMobs(m); break;
     case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
@@ -1270,6 +1301,7 @@ function frame(now) {
     }
   }
   scene.userData.clouds.offset.x += dt * 0.002;
+  updateNight();
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
     b.t += rdt;
