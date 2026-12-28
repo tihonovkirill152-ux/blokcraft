@@ -810,7 +810,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], game_tv: [260, 1, 1200000], console: [258, 1, 600000], joystick: [259, 1, 100000], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -917,21 +917,21 @@ function furnace(ws, c, parts, reply) {
 const screensFile = path.join(path.dirname(PLAYERS_FILE), 'screens.json'); // экраны переживают перезапуск
 const screens = (readJSON(screensFile, []) || []).map((s) => ({ ...s, pl: [null, null], dir: [0, 0] }));
 const saveScreens = () => { try { fs.writeFileSync(screensFile, JSON.stringify(screens)); } catch {} };
-function bigtv(ws, c, reply) {
-  const cost = c.rec.admin || c.rec.owner ? 0 : 500, w = W(c.dim);
+function bigtv(ws, c, reply, W0 = 8, H0 = 5, price = 500) {
+  const cost = c.rec.admin || c.rec.owner ? 0 : price, w = W(c.dim);
   if (c.rec.coins < cost) return reply('Нужно 500 монет', 'error');
   if (screens.filter((s) => s.id !== 1).length >= 4) return reply('Уже стоит 4 экрана', 'error');
   const sx = Math.sin(c.pos.ry), cs = Math.cos(c.pos.ry), alongX = Math.abs(sx) > Math.abs(cs);
   const n = alongX ? [Math.sign(sx), 0] : [0, Math.sign(cs)]; // нормаль к игроку
   const fx = Math.floor(c.pos.x - n[0] * 6), fz = Math.floor(c.pos.z - n[1] * 6), y0 = Math.floor(c.pos.y);
   const cells = [];
-  for (let i = -4; i < 4; i++) for (let j = 0; j < 5; j++) cells.push([alongX ? fx : fx + i, y0 + j, alongX ? fz + i : fz]);
+  for (let i = -W0 / 2; i < W0 / 2; i++) for (let j = 0; j < H0; j++) cells.push([alongX ? fx : fx + i, y0 + j, alongX ? fz + i : fz]);
   if (cells.some(([x, y, z]) => y >= HEIGHT || !worldContains(c.dim, x, z) || w.getBlock(x, y, z) !== B.AIR || protectedFrom(c.key, c.dim, x, y, z)))
-    return reply('Нужно свободное место 8×5 перед вами', 'error');
+    return reply(`Нужно свободное место ${W0}×${H0} перед вами`, 'error');
   for (const [x, y, z] of cells) { w.setBlock(x, y, z, 38); broadcast({ t: 'block', dim: c.dim, x, y, z, id: 38 }, null, c.dim); }
   screens.push({
-    id: Date.now(), dim: c.dim, cells, rot: Math.atan2(n[0], n[1]),
-    pos: [(alongX ? fx + 0.5 : fx) + n[0] * 0.52, y0 + 2.5, (alongX ? fz : fz + 0.5) + n[1] * 0.52],
+    id: Date.now(), dim: c.dim, cells, w: W0, h: H0, off: W0 === 4, pads: 0, rot: Math.atan2(n[0], n[1]),
+    pos: [(alongX ? fx + 0.5 : fx) + n[0] * 0.52, y0 + H0 / 2, (alongX ? fz : fz + 0.5) + n[1] * 0.52],
     pl: [null, null], dir: [0, 0], p: [0.5, 0.5], ball: [0.5, 0.5, 0.03, 0.02], score: [0, 0],
   });
   c.rec.coins -= cost; scheduleSave(); saveScreens(); pushState(c.key);
@@ -958,7 +958,7 @@ function pad(ws, c, parts, reply) {
     if (!s) return reply('Подойдите к большому экрану', 'error');
     if (v !== 'stop' && !/^(y:[\w-]{11}|r:[0-9a-f]{32}|v:-?\d+_\d+)$/.test(v)) return reply('Нужна ссылка на видео YouTube, VK или Rutube', 'error');
     s.video = v === 'stop' ? '' : v; s.since = Date.now(); saveScreens();
-    return broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, game: s.game, obs: s.obs, video: s.video, vt: 0 }, null, s.dim);
+    return broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, game: s.game, obs: s.obs, video: s.video, vt: 0, w: s.w, h: s.h }, null, s.dim);
   }
   const s = screens.find((q) => q.id === Number(parts[1])), i = s ? s.pl.indexOf(c.id) : -1;
   if (i < 0) return;
@@ -995,7 +995,7 @@ function tickScreens() {
         else { s.score[1 - i]++; s.ball = [0.5, 0.5, i ? -0.03 : 0.03, 0.02]; }
       }
     } else if (frame % 20) continue;
-    broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, active, game: s.game, obs: s.obs, video: s.video, vt: Math.floor((Date.now() - (s.since || 0)) / 1000) }, null, s.dim);
+    broadcast({ t: 'screen', id: s.id, pos: s.pos, rot: s.rot, p: s.p, ball: s.ball, score: s.score, active, w: s.w, h: s.h, off: s.off, game: s.game, obs: s.obs, video: s.video, vt: Math.floor((Date.now() - (s.since || 0)) / 1000) }, null, s.dim);
   }
 }
 
@@ -1061,9 +1061,10 @@ function box(ws, c, parts, reply) {
 }
 function eat(ws, c, reply) {
   const item = c.rec.inventory.hotbar[c.rec.sel | 0];
-  if (!item || (item.id !== 231 && item.id !== 232)) return;
+  const FOOD = { 231: 4, 232: 8, 250: 3, 251: 9, 252: 10, 253: 12, 254: 2, 255: 7, 256: 4, 257: 5 };
+  if (!item || !FOOD[item.id]) return;
   if (c.rec.health >= MAX_HEALTH) return reply('Вы не голодны');
-  c.rec.health = Math.min(MAX_HEALTH, c.rec.health + (item.id === 232 ? 8 : 4));
+  c.rec.health = Math.min(MAX_HEALTH, c.rec.health + FOOD[item.id]);
   if (!c.rec.creative) takeFromInv(c.rec.inventory, item.id, 1);
   pushInv(ws, c.rec); pushState(c.key); scheduleSave();
 }
@@ -1231,6 +1232,32 @@ function orbital(c, parts, reply) {
   }, 5000);
 }
 
+// игровой набор: телевизор 4×2, к нему приставка, к приставке джойстики
+function consoleKit(ws, c, parts, reply) {
+  const inv = c.rec.inventory, item = inv.hotbar[c.rec.sel | 0];
+  const need = { tv: 260, plug: 258, pad: 259 }[parts[1]];
+  if (!need || item?.id !== need) return;
+  const use = () => { if (!c.rec.creative) takeFromInv(inv, need, 1); pushInv(ws, c.rec); saveScreens(); scheduleSave(); };
+  if (need === 260) {
+    const before = screens.length;
+    bigtv(ws, c, reply, 4, 2, 0);
+    if (screens.length > before) { use(); reply('Теперь возьмите приставку и нажмите ■ рядом с экраном'); }
+    return;
+  }
+  const far = (q) => Math.hypot(q.pos[0] - c.pos.x, q.pos[2] - c.pos.z);
+  const s = screens.filter((q) => q.w === 4 && q.dim === c.dim && far(q) < 10).sort((a, b) => far(a) - far(b))[0];
+  if (!s) return reply('Рядом нет игрового телевизора', 'error');
+  if (need === 258) {
+    if (!s.off) return reply('Приставка уже подключена');
+    s.off = false; use(); return reply('Приставка подключена. Теперь джойстик');
+  }
+  if (s.off) return reply('Сначала подключите приставку', 'error');
+  if (!s.pl.includes(c.id)) {
+    if ((s.pads || 0) < 2) { s.pads = (s.pads || 0) + 1; use(); }
+  }
+  pad(ws, c, ['pad', 'open', ...s.cells[0].map(String)], reply);
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1244,6 +1271,7 @@ function handleCommand(ws, c, text) {
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
     case 'bigtv': bigtv(ws, c, reply); break;
+    case 'console': consoleKit(ws, c, parts, reply); break;
     case 'ban': case 'unban': case 'tp': case 'tpa': case 'tpaccept': social(ws, c, cmd, parts, reply); break;
     case 'orbital': orbital(c, parts, reply); break;
     case 'ench': enchant(ws, c, parts, reply); break;
