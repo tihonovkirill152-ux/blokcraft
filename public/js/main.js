@@ -576,7 +576,7 @@ function setVideo(s, id = '', t = 0) {
   f.src = videoSrc(id, t);
   f.allow = 'autoplay; encrypted-media; fullscreen';
   f.referrerPolicy = 'strict-origin-when-cross-origin';
-  f.style.cssText = 'position:fixed;border:0;z-index:1;display:none';
+  f.style.cssText = 'position:fixed;left:0;top:0;width:640px;height:400px;border:0;z-index:1;display:none;transform-origin:0 0';
   document.body.appendChild(f); s.frame = f;
 }
 // ролик рисуется поверх того места, где экран виден в кадре
@@ -584,13 +584,30 @@ const corner = new THREE.Vector3();
 function placeVideos() {
   for (const s of tvs.values()) {
     if (!s.frame) continue;
-    const pts = [[-4, -2.5], [4, -2.5], [-4, 2.5], [4, 2.5]].map(([x, y]) => s.mesh.localToWorld(corner.set(x, y, 0)).project(camera).clone());
-    const show = camera.position.distanceTo(s.mesh.position) < 20 && pts.every((p) => p.z < 1);
+    // углы экрана по порядку: левый верх, правый верх, правый низ, левый низ
+    const pts = [[-4, 2.5], [4, 2.5], [4, -2.5], [-4, -2.5]].map(([x, y]) => s.mesh.localToWorld(corner.set(x, y, 0)).project(camera).clone());
+    const a = s.mesh.rotation.y, m = s.mesh.position;
+    const front = (camera.position.x - m.x) * Math.sin(a) + (camera.position.z - m.z) * Math.cos(a) > 0;
+    const show = front && camera.position.distanceTo(m) < 20 && pts.every((p) => p.z < 1);
     s.frame.style.display = show ? '' : 'none';
-    if (!show) continue;
-    const xs = pts.map((p) => (p.x + 1) / 2 * innerWidth), ys = pts.map((p) => (1 - p.y) / 2 * innerHeight);
-    Object.assign(s.frame.style, { left: Math.min(...xs) + 'px', top: Math.min(...ys) + 'px', width: Math.max(...xs) - Math.min(...xs) + 'px', height: Math.max(...ys) - Math.min(...ys) + 'px' });
+    if (show) s.frame.style.transform = stick(pts.map((p) => [(p.x + 1) / 2 * innerWidth, (1 - p.y) / 2 * innerHeight]), 640, 400);
   }
+}
+// перспективное преобразование: ролик лежит на плоскости экрана и не поворачивается к игроку
+function stick([[x0, y0], [x1, y1], [x2, y2], [x3, y3]], w, h) {
+  const dx1 = x1 - x2, dx2 = x3 - x2, sx = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, sy = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1, g = (sx * dy2 - dx2 * sy) / den, k = (dx1 * sy - sx * dy1) / den;
+  return `matrix3d(${(x1 - x0 + g * x1) / w},${(y1 - y0 + g * y1) / w},0,${g / w},${(x3 - x0 + k * x3) / h},${(y3 - y0 + k * y3) / h},0,${k / h},0,0,1,0,${x0},${y0},0,1)`;
+}
+function offButton(id) {
+  let b = $('offBtn');
+  if (!b) {
+    b = document.createElement('button'); b.id = 'offBtn';
+    b.style.cssText = 'position:fixed;top:8px;left:63%;z-index:50;font-size:16px;padding:10px';
+    b.onclick = () => send({ t: 'chat', text: '/offhand' });
+    document.body.appendChild(b);
+  }
+  b.textContent = id ? `🤚 ${itemName(id)}` : '🤚';
 }
 function remote() {
   market('Пульт', []);
@@ -1481,7 +1498,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': setTimeout(skinSetup, 500); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': setTimeout(() => send({ t: 'chat', text: '/offhand sync' }), 700); setTimeout(skinSetup, 500); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
@@ -1503,6 +1520,7 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'off': offButton(m.id); break;
     case 'boom': flash(new THREE.Vector3(m.x, m.y, m.z), 12, 900); flash(new THREE.Vector3(m.x, m.y + 20, m.z), 3, 500); break;
     case 'ench': market('Стол чар', m.rows.map((r) => [`${itemName(r.id)} + ${itemName(r.book).replace('Книга: ', '')}`, 'Зачаровать', `/ench ${r.i} ${r.book}`]));
       if (!m.rows.length) $('market').lastChild.textContent = 'Нужны книга чар и подходящий предмет в инвентаре'; break;
