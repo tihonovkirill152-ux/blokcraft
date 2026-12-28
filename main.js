@@ -257,6 +257,10 @@ let lastSpace = 0, lastW = 0;
 function physics(dt) {
   const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.y;
   const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  if (seat) { // сидим, пока не пошли и не прыгнули
+    if (Math.abs(fwd) < 0.3 && Math.abs(strafe) < 0.3 && !keys.Space && !touchState.up) { P.vel.x = P.vel.y = P.vel.z = 0; return; }
+    P.pos.y = seat.y + 1.05; seat = null;
+  }
   if (!P.flying && !canFly()) P.flying = false;
   if (P.flying && !canFly()) P.flying = false;
   P.sneak = !!(keys.ShiftLeft || keys.ShiftRight || touchState.down);
@@ -389,7 +393,15 @@ function device(kind) {
       const link = field('input', 'Ссылка на YouTube, VK Видео или Rutube');
       const view = document.createElement('div');
       btn(screen, 'Смотреть', () => {
-        const id = videoCode(link.value);
+        const url = link.value.trim();
+        if (/^https:\/\/\S+\.(mp4|webm|ogv)(\?\S*)?$/i.test(url)) { // прямой файл из интернета
+          view.textContent = '';
+          const v = document.createElement('video');
+          v.src = url; v.controls = true; v.autoplay = true; v.playsInline = true; v.style.width = '100%';
+          v.onerror = () => { view.textContent = 'Это видео не открывается'; };
+          view.appendChild(v); return;
+        }
+        const id = videoCode(url);
         view.textContent = id ? '' : 'Не похоже на ссылку на видео';
         if (!id) return;
         const f = document.createElement('iframe');
@@ -399,18 +411,12 @@ function device(kind) {
         f.style.cssText = 'width:100%;aspect-ratio:16/9;border:0';
         view.appendChild(f);
       });
+      const q = field('input', 'Что найти в Google');
+      btn(screen, '🔍 Искать видео в Google', () => { if (q.value.trim()) open('https://www.google.com/search?tbm=vid&q=' + encodeURIComponent(q.value.trim())); });
       btn(screen, 'YouTube', () => open('https://m.youtube.com'));
       btn(screen, 'VK Видео', () => open('https://vkvideo.ru'));
       btn(screen, 'Rutube', () => open('https://rutube.ru'));
       screen.appendChild(view);
-    },
-    '🌐 MineGoogle': () => {
-      const q = field('input', 'Поиск или адрес сайта');
-      const url = () => {
-        const v = q.value.trim();
-        return /^(https?:\/\/)?[^\s/]+\.[a-zа-я]{2,}(\/\S*)?$/i.test(v) ? 'https://' + v.replace(/^https?:\/\//i, '') : 'https://www.google.com/search?q=' + encodeURIComponent(v);
-      };
-      btn(screen, '🔍 Найти / открыть', () => { if (q.value.trim()) open(url()); });
     },
     '🧮 Калькулятор': () => {
       const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
@@ -425,19 +431,65 @@ function device(kind) {
       i.value = localStorage.getItem('bc_notes') || '';
       i.oninput = () => localStorage.setItem('bc_notes', i.value);
     },
-    '💬 Сообщения': () => {
-      const i = field('input', 'Сообщение всем игрокам');
-      btn(screen, 'Отправить', () => { if (i.value.trim()) send({ t: 'chat', text: i.value.trim() }); i.value = ''; });
-    },
-    '🎒 Рюкзак': () => send({ t: 'chat', text: '/box pack' }),
-    '🗑 Вещи': () => send({ t: 'chat', text: '/box inv' }),
+    '💬 Чаты': () => chats(screen, field, btn),
     '🛒 Магазин': () => send({ t: 'chat', text: '/buy' }),
     '⚖️ Аукцион': () => send({ t: 'chat', text: '/ayk' }),
     '🎵 TikTok': () => open('https://www.tiktok.com'),
     '👥 VK': () => open('https://vk.com'),
   };
-  for (const [name, run] of Object.entries(apps)) btn(box, name, () => { screen.textContent = ''; run(); });
-  box.appendChild(screen);
+  // корпус устройства, строка состояния, значки и кнопка «домой»
+  const phone = kind.includes('Телефон') || kind.includes('Galaxy') || kind.includes('iPhone');
+  const body = { 'Samsung Galaxy 11': '#484c50', 'iPhone 18': '#801830', 'Компьютер': '#999', 'Телевизор': '#111' }[kind] || '#222';
+  box.firstChild.remove();
+  box.style.cssText = `position:fixed;z-index:100;left:50%;top:2%;bottom:2%;transform:translateX(-50%);width:${phone ? 'min(92vw,380px)' : 'min(96vw,720px)'};display:flex;flex-direction:column;border:10px solid ${body};border-radius:${kind === 'Компьютер' || kind === 'Телевизор' ? 8 : 32}px;background:linear-gradient(160deg,#24305e,#5b2a6e);color:#fff;overflow:hidden`;
+  const bar = document.createElement('div');
+  bar.style.cssText = 'display:flex;justify-content:space-between;padding:6px 16px;font-size:14px;background:#0006';
+  bar.append(new Date().toTimeString().slice(0, 5), kind, '📶 🔋');
+  const grid = document.createElement('div');
+  grid.style.cssText = `display:grid;grid-template-columns:repeat(${phone ? 4 : 6},1fr);gap:10px;padding:12px;overflow:auto`;
+  screen.style.cssText = 'flex:1;overflow:auto;padding:10px;display:none';
+  const show = (app) => { grid.style.display = app ? 'none' : 'grid'; screen.style.display = app ? '' : 'none'; screen.textContent = ''; };
+  const pinKey = 'bc_pin_' + kind;
+  apps['🔒 Пароль'] = () => {
+    const i = field('input', 'Новый пароль: 4 цифры'); i.type = 'password'; i.inputMode = 'numeric'; i.maxLength = 4;
+    btn(screen, 'Сохранить', () => {
+      if (!/^\d{4}$/.test(i.value)) return toast('Нужно 4 цифры');
+      localStorage.setItem(pinKey, i.value); i.value = ''; toast('Пароль установлен');
+    });
+    btn(screen, 'Убрать пароль', () => { localStorage.removeItem(pinKey); toast('Пароль убран'); });
+  };
+  for (const [name, run] of Object.entries(apps)) {
+    const [icon, ...label] = name.split(' ');
+    const b = btn(grid, '', () => { show(true); run(); });
+    b.style.cssText = 'background:none;border:0;color:#fff;font-size:12px;padding:0';
+    const i = document.createElement('div'); i.textContent = icon;
+    i.style.cssText = 'font-size:28px;background:#fff3;border-radius:14px;padding:8px 0;margin-bottom:4px';
+    b.append(i, label.join(' '));
+  }
+  const nav = document.createElement('div');
+  nav.style.cssText = 'display:flex;justify-content:center;gap:40px;background:#0006;margin-top:auto';
+  btn(nav, '⌂ Домой', () => show(false));
+  btn(nav, '✖ Выключить', () => closeUI());
+  box.append(bar, grid, screen, nav);
+  // включение: логотип, потом экран блокировки, если задан пароль
+  const boot = document.createElement('div');
+  boot.style.cssText = 'position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:2';
+  const logo = document.createElement('div'); logo.textContent = '⬛ БлокOS'; logo.style.cssText = 'font-size:32px';
+  boot.appendChild(logo); box.appendChild(boot);
+  logo.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1.15)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 1200, easing: 'ease-out' });
+  setTimeout(() => {
+    const pin = localStorage.getItem(pinKey);
+    if (!pin) return boot.remove();
+    logo.textContent = '🔒 Введите пароль';
+    const i = document.createElement('input'); i.type = 'password'; i.inputMode = 'numeric'; i.maxLength = 4;
+    i.style.cssText = 'width:140px;padding:10px;font-size:24px;text-align:center';
+    i.oninput = () => {
+      if (i.value.length < 4) return;
+      if (i.value === pin) boot.remove(); else { i.value = ''; toast('Неверный пароль'); }
+    };
+    boot.appendChild(i);
+    btn(boot, '✖ Выключить', () => closeUI());
+  }, 1300);
 }
 const tvs = new Map();
 function drawScreen(m) {
@@ -451,6 +503,7 @@ function drawScreen(m) {
   }
   clearTimeout(s.timer); // экран исчезает, если сервер перестал о нём сообщать
   setVideo(s, m.video, m.vt);
+  s.mesh.scale.set((m.w || 8) / 8, (m.h || 5) / 5, 1);
   s.timer = setTimeout(() => { setVideo(s, ''); scene.remove(s.mesh); s.tex.dispose(); tvs.delete(m.id); }, 3000);
   const g = s.canvas.getContext('2d');
   g.fillStyle = '#05101f'; g.fillRect(0, 0, 320, 200);
@@ -513,7 +566,7 @@ function setVideo(s, id = '', t = 0) {
   f.src = videoSrc(id, t);
   f.allow = 'autoplay; encrypted-media; fullscreen';
   f.referrerPolicy = 'strict-origin-when-cross-origin';
-  f.style.cssText = 'position:fixed;border:0;z-index:1;display:none';
+  f.style.cssText = 'position:fixed;left:0;top:0;width:640px;height:400px;border:0;z-index:1;display:none;transform-origin:0 0';
   document.body.appendChild(f); s.frame = f;
 }
 // ролик рисуется поверх того места, где экран виден в кадре
@@ -521,13 +574,20 @@ const corner = new THREE.Vector3();
 function placeVideos() {
   for (const s of tvs.values()) {
     if (!s.frame) continue;
-    const pts = [[-4, -2.5], [4, -2.5], [-4, 2.5], [4, 2.5]].map(([x, y]) => s.mesh.localToWorld(corner.set(x, y, 0)).project(camera).clone());
-    const show = camera.position.distanceTo(s.mesh.position) < 20 && pts.every((p) => p.z < 1);
+    // углы экрана по порядку: левый верх, правый верх, правый низ, левый низ
+    const pts = [[-4, 2.5], [4, 2.5], [4, -2.5], [-4, -2.5]].map(([x, y]) => s.mesh.localToWorld(corner.set(x, y, 0)).project(camera).clone());
+    const a = s.mesh.rotation.y, m = s.mesh.position;
+    const front = (camera.position.x - m.x) * Math.sin(a) + (camera.position.z - m.z) * Math.cos(a) > 0;
+    const show = front && camera.position.distanceTo(m) < 20 && pts.every((p) => p.z < 1);
     s.frame.style.display = show ? '' : 'none';
-    if (!show) continue;
-    const xs = pts.map((p) => (p.x + 1) / 2 * innerWidth), ys = pts.map((p) => (1 - p.y) / 2 * innerHeight);
-    Object.assign(s.frame.style, { left: Math.min(...xs) + 'px', top: Math.min(...ys) + 'px', width: Math.max(...xs) - Math.min(...xs) + 'px', height: Math.max(...ys) - Math.min(...ys) + 'px' });
+    if (show) s.frame.style.transform = stick(pts.map((p) => [(p.x + 1) / 2 * innerWidth, (1 - p.y) / 2 * innerHeight]), 640, 400);
   }
+}
+// перспективное преобразование: ролик лежит на плоскости экрана и не поворачивается к игроку
+function stick([[x0, y0], [x1, y1], [x2, y2], [x3, y3]], w, h) {
+  const dx1 = x1 - x2, dx2 = x3 - x2, sx = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, sy = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1, g = (sx * dy2 - dx2 * sy) / den, k = (dx1 * sy - sx * dy1) / den;
+  return `matrix3d(${(x1 - x0 + g * x1) / w},${(y1 - y0 + g * y1) / w},0,${g / w},${(x3 - x0 + k * x3) / h},${(y3 - y0 + k * y3) / h},0,${k / h},0,0,1,0,${x0},${y0},0,1)`;
 }
 function remote() {
   market('Пульт', []);
@@ -570,6 +630,329 @@ function storage(m) {
     }
     box.appendChild(row);
   }
+}
+// скачанная игра запускается в окне поверх мира
+function runGame(url) {
+  if (url.startsWith(location.origin)) return toast('Эту ссылку открыть нельзя');
+  const box = $('market');
+  if (!box) return;
+  box.textContent = '';
+  box.style.cssText = 'position:fixed;inset:0;z-index:100;background:#000';
+  box.animate([{ transform: 'scale(0.2)' }, { transform: 'scale(1)' }], { duration: 350, easing: 'ease-out' });
+  const close = document.createElement('button');
+  close.textContent = '✖ Выйти из игры'; close.style.cssText = 'padding:8px 14px;font-size:16px';
+  close.onclick = () => closeUI();
+  const f = document.createElement('iframe');
+  f.src = url;
+  f.sandbox = 'allow-scripts allow-same-origin allow-pointer-lock allow-forms';
+  f.allow = 'autoplay; fullscreen; gamepad';
+  f.style.cssText = 'display:block;width:100%;height:calc(100% - 44px);border:0;background:#fff';
+  box.append(close, f);
+}
+const skins = new Map();
+function applySkin(id) {
+  const r = remotes.get(id), v = skins.get(id);
+  if (!r || !v) return;
+  const av = r.av;
+  if (v.startsWith('c:')) {
+    const [shirt, pants] = v.slice(2).split(',').map((h) => parseInt(h, 16));
+    av.shirtColor = shirt; av.pantsColor = pants;
+    for (const [m, c] of [[av.body, shirt], [av.legL, pants], [av.legR, pants]]) m.material.color?.setHex(c);
+    return;
+  }
+  const img = new Image();
+  img.onload = () => {
+    const part = (mesh, u, v0, w, h, d) => {
+      const face = (x, y, fw, fh) => {
+        const c = document.createElement('canvas'); c.width = fw; c.height = fh;
+        c.getContext('2d').drawImage(img, x, y, fw, fh, 0, 0, fw, fh);
+        const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.MeshLambertMaterial({ map: t });
+      };
+      mesh.material = [face(u, v0 + d, d, h), face(u + d + w, v0 + d, d, h), face(u + d, v0, w, d), face(u + d + w, v0, w, d), face(u + 2 * d + w, v0 + d, w, h), face(u + d, v0 + d, w, h)];
+    };
+    part(av.head, 0, 0, 8, 8, 8); part(av.body, 16, 16, 8, 12, 4);
+    for (const m of [av.armL, av.armR]) part(m, 40, 16, 4, 12, 4);
+    for (const m of [av.legL, av.legR]) part(m, 0, 16, 4, 12, 4);
+  };
+  img.src = v;
+}
+function sendSkin() { send({ t: 'skin', skin: localStorage.getItem('bc_skin') || '' }); }
+function skinSetup() {
+  if (!$('skinBtn')) {
+    const b = document.createElement('button');
+    b.id = 'skinBtn'; b.textContent = '👕';
+    b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:22px;padding:8px 12px';
+    b.onclick = skinMenu; document.body.appendChild(b);
+  }
+  sendSkin();
+  if (!localStorage.getItem('bc_skin')) skinMenu();
+}
+function skinMenu() {
+  market('Выберите скин', []);
+  const box = $('market');
+  box.lastChild.textContent = 'Готовые или свой PNG 64×64 из приложения для скинов. Сменить можно кнопкой 👕.';
+  const choose = (v) => { localStorage.setItem('bc_skin', v); sendSkin(); closeUI(); toast('Скин выбран, его видят другие игроки'); };
+  for (const [name, v] of [['Стив-строитель', 'c:2aa198,2b3a8c'], ['Военный', 'c:4b5320,3b3a22'], ['Ниндзя', 'c:222222,111111'], ['Красный', 'c:c62828,333333'], ['Розовый', 'c:ec6fa9,7a3b8f'], ['Золотой', 'c:e0b020,8a6510']]) {
+    const b = document.createElement('button'); b.textContent = name; b.onclick = () => choose(v);
+    b.style.cssText = 'padding:10px 14px;margin:4px;font-size:16px'; box.appendChild(b);
+  }
+  const file = document.createElement('input');
+  file.type = 'file'; file.accept = 'image/png'; file.style.cssText = 'display:block;margin:10px 0';
+  file.onchange = () => {
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(img.src);
+      if (img.width !== 64 || (img.height !== 64 && img.height !== 32)) return toast('Нужна картинка скина 64×64');
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      c.getContext('2d').drawImage(img, 0, 0);
+      choose(c.toDataURL('image/png'));
+    };
+    img.src = URL.createObjectURL(file.files[0]);
+  };
+  box.appendChild(file);
+}
+const zombieMeshes = new Map();
+const zGeo = new THREE.BoxGeometry(1, 1, 1);
+const zMats = [0x4f8a3c, 0x2e7d8c, 0x2b2f6b].map((color) => new THREE.MeshLambertMaterial({ color }));
+function drawZombies(list) {
+  const alive = new Set();
+  for (const [id, x, y, z, ry] of list) {
+    alive.add(id);
+    let g = zombieMeshes.get(id);
+    if (!g) {
+      g = new THREE.Group();
+      for (const [w, h, d, m, px, py, pz] of [[0.5, 0.5, 0.5, 0, 0, 1.75, 0], [0.5, 0.75, 0.25, 1, 0, 1.12, 0], [0.22, 0.22, 0.7, 0, -0.36, 1.35, -0.3], [0.22, 0.22, 0.7, 0, 0.36, 1.35, -0.3], [0.24, 0.75, 0.25, 2, -0.13, 0.37, 0], [0.24, 0.75, 0.25, 2, 0.13, 0.37, 0]]) {
+        const part = new THREE.Mesh(zGeo, zMats[m]); part.scale.set(w, h, d); part.position.set(px, py, pz); g.add(part);
+      }
+      scene.add(g); zombieMeshes.set(id, g);
+    }
+    g.position.set(x, y, z); g.rotation.y = ry; g.visible = currentDim === 'overworld';
+  }
+  for (const [id, g] of zombieMeshes) if (!alive.has(id) || currentDim !== 'overworld') { scene.remove(g); zombieMeshes.delete(id); }
+}
+let coordsEl = null;
+function showCoords() {
+  if (!coordsEl) {
+    coordsEl = document.createElement('div');
+    coordsEl.style.cssText = 'position:fixed;left:8px;top:76px;z-index:20;background:#0008;color:#fff;padding:4px 8px;font:14px monospace;pointer-events:none';
+    document.body.appendChild(coordsEl);
+  }
+  const text = `X ${Math.floor(P.pos.x)}  Y ${Math.floor(P.pos.y)}  Z ${Math.floor(P.pos.z)}`;
+  if (coordsEl.textContent !== text) coordsEl.textContent = text;
+}
+function orbitalMenu() {
+  market('Орбитальный удар', []);
+  const box = $('market');
+  box.lastChild.textContent = 'Координаты цели (удар через 5 секунд):';
+  box.onkeydown = (e) => e.stopPropagation();
+  const [x, z] = ['X', 'Z'].map((n) => {
+    const i = document.createElement('input'); i.type = 'number'; i.placeholder = n; i.style.cssText = 'width:90px;padding:8px;margin:4px'; box.appendChild(i); return i;
+  });
+  const b = document.createElement('button'); b.textContent = '☄️ Ударить'; b.style.cssText = 'padding:10px 16px;font-size:16px';
+  b.onclick = () => { send({ t: 'chat', text: `/orbital ${x.value} ${z.value}` }); closeUI(); };
+  box.appendChild(b);
+}
+// БлокМаркет: свои мини-игры, которые «скачиваются» на устройство
+const MINI = { snake: '🐍 Змейка', tap: '🪙 Кликер', xo: '❌ Крестики-нолики', obby: '🏃 Паркур: 20 уровней', dig: '⛏️ Стройка 2D' };
+function blokMarket(screen, key, btn) {
+  const wrap = document.createElement('div'); screen.appendChild(wrap);
+  const have = () => (localStorage.getItem(key) || '').split(',').filter((g) => MINI[g]);
+  const list = () => {
+    wrap.textContent = '';
+    const h = document.createElement('h3'); h.textContent = 'БлокМаркет'; wrap.appendChild(h);
+    for (const [id, name] of Object.entries(MINI)) {
+      const row = document.createElement('div'); row.append(name + ' '); wrap.appendChild(row);
+      if (have().includes(id)) {
+        btn(row, '▶️ Играть', () => play(id));
+        btn(row, '🗑 Удалить', () => { localStorage.setItem(key, have().filter((g) => g !== id).join()); list(); });
+      } else btn(row, '⬇️ Скачать', () => {
+        const bar = document.createElement('progress'); bar.max = 20; bar.value = 0; row.lastChild.replaceWith(bar);
+        const t = setInterval(() => {
+          if (++bar.value < 20) return;
+          clearInterval(t); localStorage.setItem(key, [...have(), id].join()); if (wrap.isConnected) list();
+        }, 80);
+      });
+    }
+  };
+  const play = (id) => {
+    wrap.textContent = '';
+    btn(wrap, '← В магазин', list);
+    const info = document.createElement('h3'); wrap.appendChild(info);
+    if (id === 'obby') obbyGame(wrap, info, btn);
+    else if (id === 'dig') digGame(wrap, info, btn, key);
+    else if (id === 'tap') {
+      let n = 0;
+      const b = btn(wrap, '🪙', () => { info.textContent = `Очки: ${++n}`; });
+      b.style.cssText = 'font-size:80px;padding:20px 40px'; info.textContent = 'Нажимайте на монету';
+    } else if (id === 'xo') {
+      const cells = Array(9).fill(''), lines = ['012', '345', '678', '036', '147', '258', '048', '246'];
+      const win = (p) => lines.some((l) => [...l].every((i) => cells[i] === p));
+      let over = false;
+      const grid = document.createElement('div'); grid.style.cssText = 'display:grid;grid-template-columns:repeat(3,70px);gap:4px'; wrap.appendChild(grid);
+      const els = cells.map((_, i) => {
+        const b = btn(grid, '·', () => {
+          if (over || cells[i]) return;
+          cells[i] = 'X';
+          if (!win('X')) {
+            const free = cells.map((c, j) => (c ? -1 : j)).filter((j) => j >= 0);
+            if (free.length) cells[free[Math.floor(Math.random() * free.length)]] = 'O';
+          }
+          els.forEach((e, j) => (e.textContent = cells[j] || '·'));
+          over = win('X') || win('O') || cells.every(Boolean);
+          if (over) info.textContent = win('X') ? 'Вы победили!' : win('O') ? 'Победил компьютер' : 'Ничья';
+        });
+        b.style.cssText = 'height:70px;font-size:30px';
+        return b;
+      });
+    } else {
+      const c = document.createElement('canvas'); c.width = c.height = 240; c.style.cssText = 'display:block;background:#111;max-width:100%'; wrap.appendChild(c);
+      const g = c.getContext('2d');
+      let body = [[6, 6]], dir = [1, 0], next = dir, food = [2, 2];
+      const pad = document.createElement('div'); wrap.appendChild(pad);
+      for (const [t, d] of [['◀', [-1, 0]], ['▲', [0, -1]], ['▼', [0, 1]], ['▶', [1, 0]]]) btn(pad, t, () => { if (d[0] !== -dir[0] || d[1] !== -dir[1]) next = d; }).style.fontSize = '24px';
+      const timer = setInterval(() => {
+        if (!c.isConnected) return clearInterval(timer);
+        dir = next;
+        const head = [body[0][0] + dir[0], body[0][1] + dir[1]];
+        if (head.some((v) => v < 0 || v > 11) || body.some((p) => p[0] === head[0] && p[1] === head[1])) { clearInterval(timer); info.textContent = `Игра окончена. Счёт: ${body.length - 1}`; return; }
+        body.unshift(head);
+        if (head[0] === food[0] && head[1] === food[1]) food = [Math.floor(Math.random() * 12), Math.floor(Math.random() * 12)]; else body.pop();
+        g.clearRect(0, 0, 240, 240);
+        g.fillStyle = '#e33'; g.fillRect(food[0] * 20, food[1] * 20, 18, 18);
+        g.fillStyle = '#4c4'; for (const [x, y] of body) g.fillRect(x * 20, y * 20, 18, 18);
+        info.textContent = `Счёт: ${body.length - 1}`;
+      }, 260);
+    }
+  };
+  list();
+}
+function gameCanvas(wrap, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.style.cssText = 'display:block;width:100%;max-width:480px;touch-action:none;background:#8cc8ff';
+  wrap.appendChild(c); return c;
+}
+function obbyGame(wrap, info, btn) {
+  const c = gameCanvas(wrap, 320, 180), g = c.getContext('2d'), keys = {};
+  const bar = document.createElement('div'); wrap.appendChild(bar);
+  for (const [t, k] of [['◀', 'l'], ['▶', 'r'], ['⤒ Прыжок', 'j']]) {
+    const b = btn(bar, t, null); b.style.cssText += ';font-size:22px;touch-action:none;user-select:none';
+    b.onpointerdown = () => { keys[k] = true; };
+    b.onpointerup = b.onpointerleave = b.onpointercancel = () => { keys[k] = false; };
+  }
+  let level = 1, x, y, vy, ground, plats;
+  const spawn = () => { x = 10; y = 100; vy = 0; ground = false; };
+  const build = () => { // каждый уровень всегда одинаковый, дальше — уже и выше
+    plats = [[0, 140, 40]];
+    let px = 40, py = 140;
+    for (let i = 0; i < 5 + level; i++) {
+      px += 24 + ((level * 7 + i * 13) % 18); py = Math.max(80, Math.min(150, py + ((i * 29 + level * 11) % 41) - 20));
+      const w = Math.max(18, 40 - level); plats.push([px, py, w]); px += w;
+    }
+    spawn();
+  };
+  build();
+  const timer = setInterval(() => {
+    if (!c.isConnected) return clearInterval(timer);
+    x += ((keys.r ? 1 : 0) - (keys.l ? 1 : 0)) * 2.6;
+    if (keys.j && ground) vy = -7;
+    const feet = y + 14; vy += 0.45; y += vy; ground = false;
+    for (const [px, py, w] of plats) if (vy >= 0 && x + 10 > px && x < px + w && feet <= py + 1 && y + 14 >= py) { y = py - 14; vy = 0; ground = true; }
+    if (y > 200) spawn();
+    const [fx, fy, fw] = plats[plats.length - 1];
+    if (ground && x + 10 > fx && x < fx + fw && y + 14 === fy) { if (level === 20) { info.textContent = 'Все 20 уровней пройдены!'; clearInterval(timer); return; } level++; build(); return; }
+    const cam = Math.max(0, x - 120);
+    g.clearRect(0, 0, 320, 180);
+    g.fillStyle = '#5a8f3c'; for (const [px, py, w] of plats) g.fillRect(px - cam, py, w, 8);
+    g.fillStyle = '#ffd400'; g.fillRect(fx + fw / 2 - cam, fy - 22, 14, 10); g.fillRect(fx + fw / 2 - cam, fy - 22, 2, 22);
+    g.fillStyle = '#c33'; g.fillRect(x - cam, y, 10, 14);
+    info.textContent = `Уровень ${level} из 20`;
+  }, 25);
+}
+function digGame(wrap, info, btn, key) {
+  const W0 = 16, H0 = 12, store = key + '_world';
+  const colors = ['#8cc8ff', '#5cab3a', '#8a5a32', '#888888', '#a87c46', '#3fd9d9'], names = ['', 'Трава', 'Земля', 'Камень', 'Дерево', 'Алмаз'];
+  let st;
+  try { st = JSON.parse(localStorage.getItem(store)); } catch {}
+  const fresh = () => ({ map: Array.from({ length: W0 * H0 }, (_, i) => { const y = Math.floor(i / W0); return y < 5 ? 0 : y === 5 ? 1 : y < 8 ? 2 : Math.random() < 0.06 ? 5 : 3; }), bag: [0, 0, 0, 0, 10, 0] });
+  if (st?.map?.length !== W0 * H0) st = fresh();
+  let pick = 0;
+  const c = gameCanvas(wrap, W0 * 20, H0 * 20), g = c.getContext('2d');
+  const bar = document.createElement('div'); wrap.appendChild(bar);
+  const draw = () => {
+    st.map.forEach((v, i) => { g.fillStyle = colors[v]; g.fillRect((i % W0) * 20, Math.floor(i / W0) * 20, 20, 20); if (v) { g.strokeStyle = '#0003'; g.strokeRect((i % W0) * 20, Math.floor(i / W0) * 20, 20, 20); } });
+    info.textContent = pick ? `Ставим: ${names[pick]}` : 'Копаем: нажимайте на блоки';
+    bar.textContent = '';
+    btn(bar, '⛏️ Копать', () => { pick = 0; draw(); });
+    for (let v = 1; v < 6; v++) if (st.bag[v]) btn(bar, `${names[v]} ${st.bag[v]}`, () => { pick = v; draw(); });
+    btn(bar, '🔄 Новый мир', () => { st = fresh(); pick = 0; localStorage.removeItem(store); draw(); });
+  };
+  c.onpointerdown = (e) => {
+    const box = c.getBoundingClientRect();
+    const i = Math.floor((e.clientY - box.top) / box.height * H0) * W0 + Math.floor((e.clientX - box.left) / box.width * W0);
+    if (!pick && st.map[i]) { st.bag[st.map[i]]++; st.map[i] = 0; }
+    else if (pick && !st.map[i] && st.bag[pick]) { st.map[i] = pick; st.bag[pick]--; if (!st.bag[pick]) pick = 0; }
+    localStorage.setItem(store, JSON.stringify(st)); draw();
+  };
+  draw();
+}
+// чаты с друзьями
+const readChats = () => { try { return JSON.parse(localStorage.getItem('bc_chats')) || {}; } catch { return {}; } };
+let chatDraw = null;
+function gotDm(m) {
+  const mine = m.from === localStorage.getItem('bc_nick'), friend = (mine ? m.to : m.from).toLowerCase(), all = readChats();
+  all[friend] = [...(all[friend] || []), `${m.from}: ${m.text}`].slice(-30);
+  localStorage.setItem('bc_chats', JSON.stringify(all));
+  if (!mine) toast(`Сообщение от ${m.from}`);
+  chatDraw?.();
+}
+function chats(screen, field, btn) {
+  const nick = field('input', 'Ник друга'), list = document.createElement('div'), view = document.createElement('div');
+  let open = '';
+  btn(screen, '➕ Добавить', () => {
+    const n = nick.value.trim().toLowerCase();
+    if (!n || /\s/.test(n)) return;
+    const all = readChats(); all[n] ||= []; localStorage.setItem('bc_chats', JSON.stringify(all)); open = n; nick.value = ''; chatDraw();
+  });
+  screen.append(list, view);
+  const text = field('input', 'Сообщение');
+  btn(screen, 'Отправить', () => { if (!open) return toast('Выберите друга'); if (text.value.trim()) send({ t: 'chat', text: `/dm ${open} ${text.value.trim()}` }); text.value = ''; });
+  chatDraw = () => {
+    if (!list.isConnected) return;
+    list.textContent = ''; view.textContent = '';
+    for (const n of Object.keys(readChats())) btn(list, n === open ? `💬 ${n}` : n, () => { open = n; chatDraw(); });
+    for (const line of readChats()[open] || []) { const p = document.createElement('div'); p.textContent = line; view.appendChild(p); }
+  };
+  chatDraw();
+}
+// Искорка: свой маленький робот-кристалл
+let botIds = [];
+const botMeshes = new Map(), botPos = new THREE.Vector3();
+function makeBot() {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: 0x38d6ff })));
+  for (const x of [-0.07, 0.07]) { const eye = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: 0x10204a })); eye.position.set(x, 0.02, 0.17); g.add(eye); }
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff66c4 })); tip.position.y = 0.32; g.add(tip);
+  scene.add(g); return g;
+}
+function moveBots() {
+  for (const id of botIds) {
+    if (id === myId) botPos.set(0.9, -0.3, -1.8).applyAxisAngle(THREE.Object3D.DEFAULT_UP, P.yaw).add(camera.position);
+    else { const other = remotes.get(id); if (!other) continue; other.av.head.getWorldPosition(botPos); botPos.x += 0.8; }
+    let g = botMeshes.get(id);
+    if (!g) { g = makeBot(); g.position.copy(botPos); botMeshes.set(id, g); }
+    botPos.y += Math.sin(performance.now() / 300) * 0.08;
+    g.position.lerp(botPos, 0.08); g.lookAt(camera.position);
+  }
+  for (const [id, g] of botMeshes) if (!botIds.includes(id) || (id !== myId && !remotes.has(id))) { scene.remove(g); botMeshes.delete(id); }
+}
+function settingsMenu(m) {
+  market('Настройки', []);
+  const box = $('market');
+  box.lastChild.textContent = m.has ? `Искорка сейчас ${m.on ? 'включена' : 'выключена'}` : m.shared ? 'Вам дали доступ к чужой Искорке. Включает и выключает её хозяин.' : 'Искорки у вас пока нет';
+  const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; b.style.cssText = 'display:block;padding:10px 16px;margin:6px 0;font-size:16px'; box.appendChild(b); };
+  if (m.has) add(m.on ? '⏹ Выключить помощника' : '▶️ Включить помощника', () => send({ t: 'chat', text: `/настройки bot ${m.on ? 'off' : 'on'}` }));
+  add('👕 Сменить скин', skinMenu);
 }
 function homes(m) {
   market('Дома', []);
@@ -675,7 +1058,7 @@ function updateHand() {
 
 // ======================= Ломание/установка =======================
 let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, attackCooldown = 0, placeCooldown = 0;
-function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id)); }
+function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id) / (held()?.ench?.includes(243) ? 2 : 1)); }
 
 function doBreak(t) {
   if (BLOCKS[t.id].unbreakable && !creative()) return;
@@ -683,11 +1066,23 @@ function doBreak(t) {
   send({ t: 'break', x: t.x, y: t.y, z: t.z, tool: heldId() });
   swing = 1;
 }
+let seat = null;
 function doPlace(t) {
+  if (!touchState.down) { // присев, можно ставить блоки на мебель
+    if (t.id === B.CHAIR || t.id === B.POUF || t.id === B.BED) {
+      seat = t; P.pos.x = t.x + 0.5; P.pos.z = t.z + 0.5; P.pos.y = t.y + (t.id === B.BED ? 0.1 : 0.45);
+      toast('Вы сидите. Двиньте джойстик, чтобы встать'); placeCooldown = 0.6; return;
+    }
+    if (t.id === B.WARDROBE) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
+    if (t.id === B.DESK) { device('Компьютер'); placeCooldown = 0.6; return; }
+  }
   const held = heldId();
-  if (held === 234) { device('Телефон'); placeCooldown = 0.6; return; }
-  if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
+  const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
+  if (gadget) { device(gadget); placeCooldown = 0.6; return; }
+  if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
+  if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
+  if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
   if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
   if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
@@ -811,15 +1206,15 @@ function makeAvatar(info) {
 function applyAvatarArmor(av, armor) {
   if (!av) return;
   const [h, c, l, b] = armor || [0, 0, 0, 0];
-  if (c && ITEMS[c]?.color != null) av.body.material.color.setHex(ITEMS[c].color);
-  else av.body.material.color.setHex(av.shirtColor);
-  if (l && ITEMS[l]?.color != null) { av.legL.material.color.setHex(ITEMS[l].color); av.legR.material.color.setHex(ITEMS[l].color); }
-  else { av.legL.material.color.setHex(av.pantsColor); av.legR.material.color.setHex(av.pantsColor); }
+  if (c && ITEMS[c]?.color != null) av.body.material.color?.setHex(ITEMS[c].color);
+  else av.body.material.color?.setHex(av.shirtColor);
+  if (l && ITEMS[l]?.color != null) { av.legL.material.color?.setHex(ITEMS[l].color); av.legR.material.color?.setHex(ITEMS[l].color); }
+  else { av.legL.material.color?.setHex(av.pantsColor); av.legR.material.color?.setHex(av.pantsColor); }
   if (h && ITEMS[h]?.color != null) { av.helm.visible = true; av.helmMat.color.setHex(ITEMS[h].color); }
   else av.helm.visible = false;
   if (b && ITEMS[b]?.color != null) {
     av.bootL.visible = av.bootR.visible = true;
-    av.bootL.material.color.setHex(ITEMS[b].color); av.bootR.material.color.setHex(ITEMS[b].color);
+    av.bootL.material.color?.setHex(ITEMS[b].color); av.bootR.material.color?.setHex(ITEMS[b].color);
   } else av.bootL.visible = av.bootR.visible = false;
 }
 if (!scene.userData.lights) {
@@ -833,6 +1228,7 @@ function addRemote(info) {
   const r = { ...info, av, target: { x: info.pos.x, y: info.pos.y, z: info.pos.z, ry: info.pos.ry || 0, rx: info.pos.rx || 0 }, moving: false };
   av.group.position.set(r.target.x, r.target.y, r.target.z);
   remotes.set(info.id, r);
+  applySkin(info.id);
 }
 function removeRemote(id) {
   const r = remotes.get(id); if (!r) return;
@@ -971,9 +1367,16 @@ function renderCreative() {
 }
 function renderInventory() {
   $('invTitle').textContent = workOpen ? 'Верстак' : (creative() ? 'Инвентарь — креатив' : 'Инвентарь');
+  for (const [label, where] of [['✂️ Разделить', 'split'], ['🗑 Выбросить', 'trash']]) {
+    const b = document.createElement('button');
+    b.textContent = label; b.style.cssText = 'margin-left:10px;padding:6px 10px;font-size:14px';
+    b.onclick = () => cursor ? slotAction(where, 0, {}) : toast('Сначала нажмите на предмет');
+    $('invTitle').appendChild(b);
+  }
   const armorPh = ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'];
   const ac = $('armorCol'); ac.innerHTML = '';
   for (let i = 0; i < 4; i++) ac.appendChild(makeSlot(bag.armor[i], { ph: armorPh[i] }, (e) => slotAction('armor', i, e)));
+  ac.appendChild(makeSlot(bag.off, { ph: '🤚 Левая' }, (e) => slotAction('off', 0, e)));
   renderPreview();
   $('craft2x2').classList.toggle('hidden', workOpen);
   $('workBox').classList.toggle('hidden', !workOpen);
@@ -1065,7 +1468,7 @@ function renderAdmin() {
   if (!$('abuseForm')) {
     const f = document.createElement('div');
     f.id = 'abuseForm';
-    f.innerHTML = '<b>Админ абьюз</b><br><input type="number" min="1" max="180" placeholder="На сколько минут"> <button>Запустить</button> <button>Стоп</button>';
+    f.innerHTML = '<b>Админ абьюз</b><br><input type="number" min="1" max="999" placeholder="На сколько часов"> <button>Запустить</button> <button>Стоп</button>';
     f.onkeydown = (e) => e.stopPropagation();
     const time = f.querySelector('input'), [start, stop] = f.querySelectorAll('button');
     time.style.cssText = 'width:45%;padding:8px';
@@ -1283,7 +1686,7 @@ function join() {
 function handle(m, nick) {
   switch (m.t) {
     case 'joinError': $('joinError').textContent = m.error; $('playBtn').disabled = false; ws.onclose = null; ws.close(); break;
-    case 'welcome': localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
+    case 'welcome': setTimeout(skinSetup, 500); localStorage.setItem('bc_nick', nick); if ($('password').value) localStorage.setItem('bc_adminpw', $('password').value); if ($('serverPw').value) localStorage.setItem('bc_serverpw', $('serverPw').value); startGame(m); break;
     case 'block': if (m.dim && m.dim !== currentDim) break; setBlockLocal(m.x, m.y, m.z, m.id); break;
     case 'blocks': if (m.dim && m.dim !== currentDim) break; for (const b of m.list) setBlockLocal(b.x, b.y, b.z, b.id); break;
     case 'chunk': {
@@ -1305,11 +1708,20 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'dm': gotDm(m); break;
+    case 'help': market('Все команды', []); $('market').lastChild.textContent = m.list.join('\n'); $('market').lastChild.style.cssText = 'white-space:pre-wrap;line-height:1.6'; break;
+    case 'settings': settingsMenu(m); break;
+    case 'bots': botIds = m.ids; break;
+    case 'boom': flash(new THREE.Vector3(m.x, m.y, m.z), 12, 900); flash(new THREE.Vector3(m.x, m.y + 20, m.z), 3, 500); break;
+    case 'ench': market('Стол чар', m.rows.map((r) => [`${itemName(r.id)} + ${itemName(r.book).replace('Книга: ', '')}`, 'Зачаровать', `/ench ${r.i} ${r.book}`]));
+      if (!m.rows.length) $('market').lastChild.textContent = 'Нужны книга чар и подходящий предмет в инвентаре'; break;
+    case 'skin': skins.set(m.id, m.skin); applySkin(m.id); break;
+    case 'zombies': drawZombies(m.list); break;
     case 'box': storage(m); break;
     case 'screen': drawScreen(m); break;
     case 'pad': gamepad(m); break;
     case 'device': device(m.kind); break;
-    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ['🎮 Приставка с экраном 8×5 — 500 🪙', 'Поставить', '/bigtv'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
+    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ['✨ Помощник Искорка — 100000000 🪙', 'Купить', '/бот купить'], ['🎮 Приставка с экраном 8×5 — 500 🪙', 'Поставить', '/bigtv'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
     case 'ayk': market(`Аукцион · у вас ${m.coins} 🪙`, m.lots.map((l) => [`${itemName(l.id)} ×${l.n} — ${l.price} 🪙 (${l.seller})`, l.mine ? 'Снять' : 'Купить', `/ayk ${l.mine ? 'cancel' : 'buy'} ${l.uid}`]), true); break;
     case 'mobs': showMobs(m); break;
     case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
@@ -1535,6 +1947,8 @@ function frame(now) {
   }
   scene.userData.clouds.offset.x += dt * 0.002;
   updateNight();
+  moveBots();
+  showCoords();
   placeVideos();
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
