@@ -946,6 +946,14 @@ function moveBots() {
   }
   for (const [id, g] of botMeshes) if (!botIds.includes(id) || (id !== myId && !remotes.has(id))) { scene.remove(g); botMeshes.delete(id); }
 }
+function settingsMenu(m) {
+  market('Настройки', []);
+  const box = $('market');
+  box.lastChild.textContent = m.has ? `Искорка сейчас ${m.on ? 'включена' : 'выключена'}` : m.shared ? 'Вам дали доступ к чужой Искорке. Включает и выключает её хозяин.' : 'Искорки у вас пока нет';
+  const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; b.style.cssText = 'display:block;padding:10px 16px;margin:6px 0;font-size:16px'; box.appendChild(b); };
+  if (m.has) add(m.on ? '⏹ Выключить помощника' : '▶️ Включить помощника', () => send({ t: 'chat', text: `/настройки bot ${m.on ? 'off' : 'on'}` }));
+  add('👕 Сменить скин', skinMenu);
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -1701,6 +1709,8 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'help': market('Все команды', []); $('market').lastChild.textContent = m.list.join('\n'); $('market').lastChild.style.cssText = 'white-space:pre-wrap;line-height:1.6'; break;
+    case 'settings': settingsMenu(m); break;
     case 'bots': botIds = m.ids; break;
     case 'boom': flash(new THREE.Vector3(m.x, m.y, m.z), 12, 900); flash(new THREE.Vector3(m.x, m.y + 20, m.z), 3, 500); break;
     case 'ench': market('Стол чар', m.rows.map((r) => [`${itemName(r.id)} + ${itemName(r.book).replace('Книга: ', '')}`, 'Зачаровать', `/ench ${r.i} ${r.book}`]));
