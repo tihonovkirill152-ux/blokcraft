@@ -561,7 +561,6 @@ function drawScreen(m) {
     g.fillRect(m.ball[0] * 320 - 5, m.ball[1] * 200 - 5, 10, 10);
   }
   if (!m.active) g.fillText('Нажмите, чтобы играть', 160, 170);
-  if (m.off) { g.fillStyle = '#000'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#fff'; g.fillText('Подключите приставку', 160, 105); }
   s.tex.needsUpdate = true;
 }
 function gamepad(m) {
@@ -1063,8 +1062,6 @@ function doPlace(t) {
   const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
   if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
-  const kit = { 260: 'tv', 258: 'plug', 259: 'pad' }[held];
-  if (kit) { send({ t: 'chat', text: `/console ${kit}` }); placeCooldown = 0.8; return; }
   if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }

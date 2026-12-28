@@ -251,9 +251,6 @@ export function toolIcon(id) {
     if (id === 256) { dot(8, 7, 7, 7, [40, 140, 50]); dot(8, 6, 6, 5.5, [230, 60, 70]); for (let y = 0; y < 6; y++) for (let x = 0; x < 16; x++) ctx.clearRect(x, y, 1, 1); for (const x of [5, 8, 11]) px(ctx, x, 9, [20, 20, 20]); }
     if (id === 257) { dot(8, 5, 4, 4, [250, 170, 200]); for (let y = 9; y < 15; y++) for (let x = 5 + (y - 9) / 2; x < 11 - (y - 9) / 2; x++) px(ctx, Math.floor(x), y, [215, 160, 90]); }
   }
-  else if (id === 258) { for (let y = 2; y < 15; y++) for (let x = 4; x < 12; x++) px(ctx, x, y, x < 6 || x > 9 ? [235, 235, 240] : [30, 30, 40]); px(ctx, 7, 4, [60, 140, 255]); }
-  else if (id === 259) { for (let y = 6; y < 12; y++) for (let x = 2; x < 14; x++) if (!(y > 9 && x > 5 && x < 10)) px(ctx, x, y, [50, 50, 60]); for (const [x, y] of [[4, 8], [3, 8], [5, 8], [4, 7], [4, 9]]) px(ctx, x, y, [220, 220, 220]); px(ctx, 11, 7, [230, 60, 60]); px(ctx, 12, 8, [70, 140, 255]); }
-  else if (id === 260) { for (let y = 3; y < 11; y++) for (let x = 1; x < 15; x++) px(ctx, x, y, x === 1 || x === 14 || y === 3 || y === 10 ? [15, 15, 18] : [80, 160, 240]); for (let x = 5; x < 11; x++) px(ctx, x, 12, [120, 120, 130]); px(ctx, 8, 11, [120, 120, 130]); }
   else if (id === 230) { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) px(ctx, x, y, [45, 45, 52]); px(ctx, 7, 3, [230, 50, 50]); for (const y of [6, 8, 10, 12]) for (const x of [6, 9]) px(ctx, x, y, [200, 200, 205]); }
   else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }
