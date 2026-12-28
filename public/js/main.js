@@ -838,7 +838,7 @@ function updateHand() {
 
 // ======================= Ломание/установка =======================
 let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, attackCooldown = 0, placeCooldown = 0;
-function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id) / (countOf(bag, 243) ? 2 : 1)); }
+function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id) / (held()?.ench?.includes(243) ? 2 : 1)); }
 
 function doBreak(t) {
   if (BLOCKS[t.id].unbreakable && !creative()) return;
@@ -861,6 +861,7 @@ function doPlace(t) {
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
+  if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
   if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
   if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
@@ -1479,6 +1480,8 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'ench': market('Стол чар', m.rows.map((r) => [`${itemName(r.id)} + ${itemName(r.book).replace('Книга: ', '')}`, 'Зачаровать', `/ench ${r.i} ${r.book}`]));
+      if (!m.rows.length) $('market').lastChild.textContent = 'Нужны книга чар и подходящий предмет в инвентаре'; break;
     case 'skin': skins.set(m.id, m.skin); applySkin(m.id); break;
     case 'zombies': drawZombies(m.list); break;
     case 'box': storage(m); break;

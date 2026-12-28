@@ -12,7 +12,7 @@ export const B = {
   NETHERRACK: 19, SOUL_SAND: 20, GLOWSTONE: 21, LAVA: 22, NETHER_BRICK: 23,
   END_STONE: 24, OBSIDIAN: 25, PORTAL: 26, END_PORTAL: 27,
   CRAFTING_TABLE: 28, GOLD_ORE: 29, ANCIENT_DEBRIS: 30, NETHERITE_BLOCK: 31,
-  FIRE: 40, CHAIR: 41, POUF: 42, WARDROBE: 43, BED: 32, CHEST: 33, FURNACE: 34, BOOKSHELF: 35, DESK: 36, LAMP: 37,
+  FIRE: 40, ENCHANT: 44, CHAIR: 41, POUF: 42, WARDROBE: 43, BED: 32, CHEST: 33, FURNACE: 34, BOOKSHELF: 35, DESK: 36, LAMP: 37,
 };
 
 // tex: [верх, низ, бок] — индексы тайлов в атласе
@@ -62,8 +62,9 @@ export const BLOCKS = [
   { name: 'Стул', solid: true, tex: [8, 8, 48], hardness: 1, tool: 'axe' },
   { name: 'Пуфик', solid: true, tex: [49, 49, 49], hardness: 0.5 },
   { name: 'Шкаф', solid: true, tex: [8, 8, 50], hardness: 2, tool: 'axe' },
+  { name: 'Стол чар', solid: true, tex: [51, 8, 52], hardness: 2, tool: 'pickaxe', emit: true },
 ];
-export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43];
+export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 44];
 
 function mulberry(a) {
   return function () {

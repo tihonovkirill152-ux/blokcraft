@@ -137,6 +137,9 @@ T[48] = paint((x, y, r) => y < 2 || (y > 7 && y < 10) || x === 2 || x === 3 || (
 T[49] = paint((x, y, r) => (x === 5 || x === 10) && (y === 5 || y === 10) ? rgb(250, 220, 90) : jitter(rgb(140, 60, 160), r, 14), 121);
 T[50] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 || x === 8 ? rgb(80, 52, 28) : (x === 6 || x === 10) && y > 6 && y < 10 ? rgb(215, 215, 220) : jitter(rgb(150, 105, 58), r, 10), 122);
 
+T[51] = paint((x, y, r) => x < 2 || x > 13 || y < 2 || y > 13 ? rgb(35, 20, 50) : x > 4 && x < 11 && y > 4 && y < 11 ? (x === 7 || x === 8 ? rgb(120, 60, 160) : rgb(235, 225, 195)) : jitter(rgb(170, 35, 45), r, 12), 130);
+T[52] = paint((x, y, r) => y < 4 ? jitter(rgb(170, 35, 45), r, 12) : (x === 4 || x === 11) && y === 9 ? rgb(90, 230, 230) : jitter(rgb(35, 20, 50), r, 10), 131);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
