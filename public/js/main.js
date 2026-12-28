@@ -451,6 +451,7 @@ function device(kind) {
       btn(screen, '+ Minecraft', () => add('https://www.minecraft.net/'));
       btn(screen, 'Открыть Google Play', () => open('https://play.google.com/store/games'));
       screen.appendChild(list); draw();
+      blokMarket(screen, 'bc_store_' + kind, btn);
     },
     '🧮 Калькулятор': () => {
       const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
@@ -790,6 +791,78 @@ function orbitalMenu() {
   const b = document.createElement('button'); b.textContent = '☄️ Ударить'; b.style.cssText = 'padding:10px 16px;font-size:16px';
   b.onclick = () => { send({ t: 'chat', text: `/orbital ${x.value} ${z.value}` }); closeUI(); };
   box.appendChild(b);
+}
+// БлокМаркет: свои мини-игры, которые «скачиваются» на устройство
+const MINI = { snake: '🐍 Змейка', tap: '🪙 Кликер', xo: '❌ Крестики-нолики' };
+function blokMarket(screen, key, btn) {
+  const wrap = document.createElement('div'); screen.appendChild(wrap);
+  const have = () => (localStorage.getItem(key) || '').split(',').filter((g) => MINI[g]);
+  const list = () => {
+    wrap.textContent = '';
+    const h = document.createElement('h3'); h.textContent = 'БлокМаркет'; wrap.appendChild(h);
+    for (const [id, name] of Object.entries(MINI)) {
+      const row = document.createElement('div'); row.append(name + ' '); wrap.appendChild(row);
+      if (have().includes(id)) {
+        btn(row, '▶️ Играть', () => play(id));
+        btn(row, '🗑 Удалить', () => { localStorage.setItem(key, have().filter((g) => g !== id).join()); list(); });
+      } else btn(row, '⬇️ Скачать', () => {
+        const bar = document.createElement('progress'); bar.max = 20; bar.value = 0; row.lastChild.replaceWith(bar);
+        const t = setInterval(() => {
+          if (++bar.value < 20) return;
+          clearInterval(t); localStorage.setItem(key, [...have(), id].join()); if (wrap.isConnected) list();
+        }, 80);
+      });
+    }
+  };
+  const play = (id) => {
+    wrap.textContent = '';
+    btn(wrap, '← В магазин', list);
+    const info = document.createElement('h3'); wrap.appendChild(info);
+    if (id === 'tap') {
+      let n = 0;
+      const b = btn(wrap, '🪙', () => { info.textContent = `Очки: ${++n}`; });
+      b.style.cssText = 'font-size:80px;padding:20px 40px'; info.textContent = 'Нажимайте на монету';
+    } else if (id === 'xo') {
+      const cells = Array(9).fill(''), lines = ['012', '345', '678', '036', '147', '258', '048', '246'];
+      const win = (p) => lines.some((l) => [...l].every((i) => cells[i] === p));
+      let over = false;
+      const grid = document.createElement('div'); grid.style.cssText = 'display:grid;grid-template-columns:repeat(3,70px);gap:4px'; wrap.appendChild(grid);
+      const els = cells.map((_, i) => {
+        const b = btn(grid, '·', () => {
+          if (over || cells[i]) return;
+          cells[i] = 'X';
+          if (!win('X')) {
+            const free = cells.map((c, j) => (c ? -1 : j)).filter((j) => j >= 0);
+            if (free.length) cells[free[Math.floor(Math.random() * free.length)]] = 'O';
+          }
+          els.forEach((e, j) => (e.textContent = cells[j] || '·'));
+          over = win('X') || win('O') || cells.every(Boolean);
+          if (over) info.textContent = win('X') ? 'Вы победили!' : win('O') ? 'Победил компьютер' : 'Ничья';
+        });
+        b.style.cssText = 'height:70px;font-size:30px';
+        return b;
+      });
+    } else {
+      const c = document.createElement('canvas'); c.width = c.height = 240; c.style.cssText = 'display:block;background:#111;max-width:100%'; wrap.appendChild(c);
+      const g = c.getContext('2d');
+      let body = [[6, 6]], dir = [1, 0], next = dir, food = [2, 2];
+      const pad = document.createElement('div'); wrap.appendChild(pad);
+      for (const [t, d] of [['◀', [-1, 0]], ['▲', [0, -1]], ['▼', [0, 1]], ['▶', [1, 0]]]) btn(pad, t, () => { if (d[0] !== -dir[0] || d[1] !== -dir[1]) next = d; }).style.fontSize = '24px';
+      const timer = setInterval(() => {
+        if (!c.isConnected) return clearInterval(timer);
+        dir = next;
+        const head = [body[0][0] + dir[0], body[0][1] + dir[1]];
+        if (head.some((v) => v < 0 || v > 11) || body.some((p) => p[0] === head[0] && p[1] === head[1])) { clearInterval(timer); info.textContent = `Игра окончена. Счёт: ${body.length - 1}`; return; }
+        body.unshift(head);
+        if (head[0] === food[0] && head[1] === food[1]) food = [Math.floor(Math.random() * 12), Math.floor(Math.random() * 12)]; else body.pop();
+        g.clearRect(0, 0, 240, 240);
+        g.fillStyle = '#e33'; g.fillRect(food[0] * 20, food[1] * 20, 18, 18);
+        g.fillStyle = '#4c4'; for (const [x, y] of body) g.fillRect(x * 20, y * 20, 18, 18);
+        info.textContent = `Счёт: ${body.length - 1}`;
+      }, 260);
+    }
+  };
+  list();
 }
 function homes(m) {
   market('Дома', []);
