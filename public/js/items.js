@@ -389,6 +389,16 @@ export function shiftMove(inv, where, index) {
 }
 
 export function clickSlot(inv, cursor, where, index, button = 0, shift = false) {
+  if (where === 'trash') return { cursor: null }; // выбросить то, что взято
+  if (where === 'split') { // половину взятой стопки убрать в свободную ячейку
+    if (!cursor || cursor.n < 2) return { cursor };
+    const half = Math.floor(cursor.n / 2);
+    for (const list of [inv.slots, inv.hotbar]) {
+      const i = list.findIndex((s) => !s);
+      if (i >= 0) { list[i] = { ...cursor, n: half }; return { cursor: { ...cursor, n: cursor.n - half } }; }
+    }
+    return { cursor };
+  }
   if (where === 'off') { // в левую руку кладут только щит или тотем
     if (cursor && cursor.id !== 246 && cursor.id !== 247) return { cursor };
     const old = inv.off || null;

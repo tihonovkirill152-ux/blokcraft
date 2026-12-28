@@ -488,6 +488,15 @@ function device(kind) {
   grid.style.cssText = `display:grid;grid-template-columns:repeat(${phone ? 4 : 6},1fr);gap:10px;padding:12px;overflow:auto`;
   screen.style.cssText = 'flex:1;overflow:auto;padding:10px;display:none';
   const show = (app) => { grid.style.display = app ? 'none' : 'grid'; screen.style.display = app ? '' : 'none'; screen.textContent = ''; };
+  const pinKey = 'bc_pin_' + kind;
+  apps['🔒 Пароль'] = () => {
+    const i = field('input', 'Новый пароль: 4 цифры'); i.type = 'password'; i.inputMode = 'numeric'; i.maxLength = 4;
+    btn(screen, 'Сохранить', () => {
+      if (!/^\d{4}$/.test(i.value)) return toast('Нужно 4 цифры');
+      localStorage.setItem(pinKey, i.value); i.value = ''; toast('Пароль установлен');
+    });
+    btn(screen, 'Убрать пароль', () => { localStorage.removeItem(pinKey); toast('Пароль убран'); });
+  };
   for (const [name, run] of Object.entries(apps)) {
     const [icon, ...label] = name.split(' ');
     const b = btn(grid, '', () => { show(true); run(); });
@@ -501,6 +510,25 @@ function device(kind) {
   btn(nav, '⌂ Домой', () => show(false));
   btn(nav, '✖ Выключить', () => closeUI());
   box.append(bar, grid, screen, nav);
+  // включение: логотип, потом экран блокировки, если задан пароль
+  const boot = document.createElement('div');
+  boot.style.cssText = 'position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:2';
+  const logo = document.createElement('div'); logo.textContent = '⬛ БлокOS'; logo.style.cssText = 'font-size:32px';
+  boot.appendChild(logo); box.appendChild(boot);
+  logo.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1.15)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 1200, easing: 'ease-out' });
+  setTimeout(() => {
+    const pin = localStorage.getItem(pinKey);
+    if (!pin) return boot.remove();
+    logo.textContent = '🔒 Введите пароль';
+    const i = document.createElement('input'); i.type = 'password'; i.inputMode = 'numeric'; i.maxLength = 4;
+    i.style.cssText = 'width:140px;padding:10px;font-size:24px;text-align:center';
+    i.oninput = () => {
+      if (i.value.length < 4) return;
+      if (i.value === pin) boot.remove(); else { i.value = ''; toast('Неверный пароль'); }
+    };
+    boot.appendChild(i);
+    btn(boot, '✖ Выключить', () => closeUI());
+  }, 1300);
 }
 const tvs = new Map();
 function drawScreen(m) {
@@ -1176,6 +1204,12 @@ function renderCreative() {
 }
 function renderInventory() {
   $('invTitle').textContent = workOpen ? 'Верстак' : (creative() ? 'Инвентарь — креатив' : 'Инвентарь');
+  for (const [label, where] of [['✂️ Разделить', 'split'], ['🗑 Выбросить', 'trash']]) {
+    const b = document.createElement('button');
+    b.textContent = label; b.style.cssText = 'margin-left:10px;padding:6px 10px;font-size:14px';
+    b.onclick = () => cursor ? slotAction(where, 0, {}) : toast('Сначала нажмите на предмет');
+    $('invTitle').appendChild(b);
+  }
   const armorPh = ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'];
   const ac = $('armorCol'); ac.innerHTML = '';
   for (let i = 0; i < 4; i++) ac.appendChild(makeSlot(bag.armor[i], { ph: armorPh[i] }, (e) => slotAction('armor', i, e)));
