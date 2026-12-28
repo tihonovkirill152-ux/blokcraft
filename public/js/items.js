@@ -281,6 +281,7 @@ export function migrateInv(raw) {
     inv.armor = (raw.armor || [null, null, null, null]).slice(0, 4).concat([null, null, null, null]).slice(0, 4);
     inv.craft = (raw.craft || Array(4).fill(null)).slice(0, 4).concat(Array(4).fill(null)).slice(0, 4);
     inv.work = (raw.work || Array(9).fill(null)).slice(0, 9).concat(Array(9).fill(null)).slice(0, 9);
+    inv.off = raw.off || null; // левая рука
     return inv;
   }
   const inv = emptyInv();
@@ -388,6 +389,12 @@ export function shiftMove(inv, where, index) {
 }
 
 export function clickSlot(inv, cursor, where, index, button = 0, shift = false) {
+  if (where === 'off') { // в левую руку кладут только щит или тотем
+    if (cursor && cursor.id !== 246 && cursor.id !== 247) return { cursor };
+    const old = inv.off || null;
+    inv.off = cursor || null;
+    return { cursor: old };
+  }
   if (where === 'result' || where === 'wresult') {
     return takeResult(inv, cursor, where === 'wresult', shift);
   }
