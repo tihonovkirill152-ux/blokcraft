@@ -331,7 +331,7 @@ function hurt(c, raw, cause) {
   ensureInv(c.rec);
   if (countOf(c.rec.inventory, 229)) raw = Math.ceil(raw * 0.4); // военная броня
   if (enchanted(c, 242)) raw = Math.ceil(raw * 0.7); // чары защиты
-  if (countOf(c.rec.inventory, 246)) raw = Math.ceil(raw * 0.7); // щит
+  if (c.rec.off?.id === 246) raw = Math.ceil(raw * 0.7); // щит
   const now = Date.now();
   if (now - (c.lastHurt || 0) < 450) return false;
   const dmg = damageAfterArmor(raw, c.rec.inventory);
@@ -342,8 +342,9 @@ function hurt(c, raw, cause) {
   const [ws] = findClient(c);
   if (ws) { pushHealth(c); pushInv(ws, c.rec); }
   broadcastArmor(c);
-  if (c.rec.health <= 0 && countOf(c.rec.inventory, 247)) { // тотем бессмертия
-    takeFromInv(c.rec.inventory, 247, 1); c.rec.health = MAX_HEALTH;
+  if (c.rec.health <= 0 && c.rec.off?.id === 247) { // тотем бессмертия в левой руке
+    c.rec.off = c.rec.off.n > 1 ? { ...c.rec.off, n: c.rec.off.n - 1 } : null; c.rec.health = MAX_HEALTH;
+    if (ws) send(ws, { t: 'off', id: c.rec.off?.id || 0 });
     if (ws) { pushHealth(c); pushInv(ws, c.rec); send(ws, { t: 'chat', sys: true, kind: 'info', text: 'Тотем спас вам жизнь!' }); }
   } else if (c.rec.health <= 0) respawnPlayer(c, cause);
   return true;
@@ -1194,6 +1195,35 @@ function social(ws, c, cmd, parts, reply) {
   send(target[0], { t: 'chat', sys: true, kind: 'info', text: `${c.rec.nick} хочет телепортироваться к вам: /tpaccept (60 сек)` });
   reply('Запрос отправлен');
 }
+// кратер 25×25 до самого дна, вместе с бедроком; спавн и дома целы
+function crater(w, dim, cx, top, cz) {
+  const list = [];
+  for (let x = cx - 12; x <= cx + 12; x++) for (let z = cz - 12; z <= cz + 12; z++) {
+    if (!worldContains(dim, x, z) || (dim === 'overworld' && inBox(SPAWN, x, SPAWN.y, z))) continue;
+    for (let y = top; y >= 0; y--) {
+      if (w.getBlock(x, y, z) === B.AIR || protectedFrom('', dim, x, y, z)) continue;
+      w.setBlock(x, y, z, B.AIR); list.push({ x, y, z, id: B.AIR });
+    }
+  }
+  for (let i = 0; i < list.length; i += 2000) broadcast({ t: 'blocks', dim, list: list.slice(i, i + 2000) }, null, dim);
+  const near = (q) => Math.abs(q.x - cx) <= 12.5 && Math.abs(q.z - cz) <= 12.5;
+  for (const t of clients.values()) if (t.dim === dim && t.rec.health > 0 && near(t.pos)) hurt(t, 100, 'от орбитального удара');
+  for (let i = animals.length - 1; i >= 0; i--) if (animals[i].dim === dim && near(animals[i])) animals.splice(i, 1);
+  if (dim === 'overworld') zombies = zombies.filter((q) => !near(q));
+}
+function offhand(ws, c, parts, reply) {
+  const inv = c.rec.inventory, sel = c.rec.sel | 0, item = inv.hotbar[sel];
+  if (parts[1] !== 'sync') {
+    if (item && (item.id === 246 || item.id === 247)) { inv.hotbar[sel] = c.rec.off || null; c.rec.off = item; }
+    else if (c.rec.off) {
+      const free = inv.hotbar.indexOf(null), other = inv.slots.findIndex((s) => !s);
+      if (free >= 0) inv.hotbar[free] = c.rec.off; else if (other >= 0) inv.slots[other] = c.rec.off; else return reply('Инвентарь полон', 'error');
+      c.rec.off = null;
+    } else return reply('Возьмите щит или тотем в правую руку и нажмите 🤚');
+    pushInv(ws, c.rec); scheduleSave();
+  }
+  send(ws, { t: 'off', id: c.rec.off?.id || 0 });
+}
 let lastOrbital = 0;
 function orbital(c, parts, reply) {
   const x = Math.floor(Number(parts[1])), z = Math.floor(Number(parts[2])), boss = c.rec.admin || c.rec.owner;
@@ -1209,7 +1239,7 @@ function orbital(c, parts, reply) {
     const w = W(dim);
     let y = HEIGHT - 1;
     while (y > 1 && !BLOCKS[w.getBlock(x, y, z)]?.solid) y--;
-    for (const dy of [0, -7]) explode(w, { ...c, dim }, { x, y: y + dy, z });
+    crater(w, dim, x, Math.min(HEIGHT - 1, y + 12), z);
     broadcast({ t: 'boom', x, y, z }, null, dim);
   }, 5000);
 }
@@ -1229,6 +1259,7 @@ function handleCommand(ws, c, text) {
     case 'bigtv': bigtv(ws, c, reply); break;
     case 'ban': case 'unban': case 'tp': case 'tpa': case 'tpaccept': social(ws, c, cmd, parts, reply); break;
     case 'orbital': orbital(c, parts, reply); break;
+    case 'offhand': offhand(ws, c, parts, reply); break;
     case 'ench': enchant(ws, c, parts, reply); break;
     case 'box': box(ws, c, parts, reply); break;
     case 'eat': eat(ws, c, reply); break;
