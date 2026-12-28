@@ -1232,6 +1232,66 @@ function orbital(c, parts, reply) {
   }, 5000);
 }
 
+// помощник Искорка: идёт за хозяином, отвечает и выдаёт простые вещи
+const BOT_PRICE = 100000000;
+const botBoss = (c) => (c.rec.bot ? c.key : c.rec.botOf && players[c.rec.botOf]?.bot ? c.rec.botOf : null);
+const botBanned = (id) => /(алмазн|незерит).*(меч|кирк|топор|лопат|мотыг|шлем|нагрудник|поножи|ботинк)|слиток|пульт|орбитальн/i.test(itemName(id).replace(/ё/g, 'е'));
+const HINTS = [[/привет/, 'Привет! Спросите про игру или попросите вещь.'], [/печк|переплав/, 'Поставьте печку и нажмите по ней ■. Нужен уголь.'], [/чар/, 'Нужны стол чар, книга и предмет.'], [/дом/, '/buy → Дома.'], [/зомби|ноч/, 'Зомби выходят ночью, за каждого 20 монет.'], [/телик|видео|кино/, '/play ставит экран и даёт пульт.'], [/монет|деньг/, 'Монеты: зомби, аукцион /ayk и промокоды.']];
+async function askAI(q) {
+  const { AI_URL, AI_KEY, AI_MODEL } = process.env;
+  if (!AI_URL || !AI_KEY || !AI_MODEL) return HINTS.find(([re]) => re.test(q.toLowerCase()))?.[1] || 'Пока я знаю только про эту игру. Спросите про печку, чары, дом, зомби, видео или монеты.';
+  try {
+    const res = await fetch(AI_URL, {
+      method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_KEY}` },
+      body: JSON.stringify({ model: AI_MODEL, max_tokens: 200, messages: [{ role: 'system', content: 'Ты помощник в детской игре. Отвечай по-русски, коротко и безопасно.' }, { role: 'user', content: q.slice(0, 300) }] }),
+    });
+    return (await res.json()).choices?.[0]?.message?.content?.slice(0, 400) || 'Не получилось ответить';
+  } catch { return 'Не получилось ответить'; }
+}
+function bot(ws, c, cmd, parts, reply) {
+  const have = () => reply('У вас есть Искорка! Пишите /бот вопрос или /бот название вещи');
+  if (cmd === 'добавить' || cmd === 'удалить') {
+    if (!c.rec.bot) return reply('Это может только хозяин помощника', 'error');
+    const key = String(parts[1] || '').toLowerCase(), p = players[key];
+    if (!p || key === c.key) return reply('Игрок не найден', 'error');
+    if (cmd === 'добавить') p.botOf = c.key; else if (p.botOf === c.key) delete p.botOf;
+    scheduleSave();
+    const f = findOnline(key);
+    if (f) send(f[0], { t: 'chat', sys: true, kind: 'info', text: cmd === 'добавить' ? 'Вас подключили к Искорке: /бот вопрос' : 'Вас отключили от Искорки' });
+    return reply(cmd === 'добавить' ? `${p.nick} подключён` : `${p.nick} отключён`);
+  }
+  const q = parts.slice(1).join(' ').trim();
+  if (q === 'взять' && c.rec.owner) { c.rec.bot = true; scheduleSave(); return have(); }
+  if (q === 'купить') {
+    if (c.rec.bot) return have();
+    if (c.rec.coins < BOT_PRICE) return reply('Искорка стоит 100000000 монет', 'error');
+    c.rec.coins -= BOT_PRICE; c.rec.bot = true; pushState(c.key); scheduleSave(); return have();
+  }
+  if (!botBoss(c)) return reply('Вас не подключили к Искорке, пользоваться ею вы не можете', 'error');
+  if (!q) return have();
+  if (Date.now() - (c.botAt || 0) < 5000) return reply('Подождите пару секунд');
+  c.botAt = Date.now();
+  const norm = (t) => t.toLowerCase().replace(/ё/g, 'е');
+  const id = GIVEABLE.find((i) => norm(itemName(i)) === norm(q));
+  if (id !== undefined) {
+    if (botBanned(id)) return reply('Искорка: это я выдавать не могу');
+    addInv(c.rec, id, 1); pushInv(ws, c.rec); scheduleSave();
+    return reply(`Искорка: держите, ${itemName(id)}`);
+  }
+  askAI(q).then((a) => reply(`Искорка: ${a}`));
+}
+setInterval(() => { // кто сейчас гуляет с помощником
+  const ids = [...clients.values()].filter((c) => c.rec.bot).map((c) => c.id);
+  broadcast({ t: 'bots', ids });
+}, 2000);
+function dm(ws, c, parts, reply) {
+  const target = findEntry(parts[1]), text = parts.slice(2).join(' ').slice(0, 200);
+  if (!target || !text) return reply('Друг не в игре', 'error');
+  const msg = { t: 'dm', from: c.rec.nick, to: target[1].rec.nick, text };
+  send(ws, msg); if (target[1] !== c) send(target[0], msg);
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1245,6 +1305,8 @@ function handleCommand(ws, c, text) {
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
     case 'bigtv': bigtv(ws, c, reply); break;
+    case 'бот': case 'добавить': case 'удалить': bot(ws, c, cmd, parts, reply); break;
+    case 'dm': dm(ws, c, parts, reply); break;
     case 'ban': case 'unban': case 'tp': case 'tpa': case 'tpaccept': social(ws, c, cmd, parts, reply); break;
     case 'orbital': orbital(c, parts, reply); break;
     case 'ench': enchant(ws, c, parts, reply); break;
