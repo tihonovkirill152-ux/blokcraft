@@ -331,6 +331,7 @@ function hurt(c, raw, cause) {
   ensureInv(c.rec);
   if (countOf(c.rec.inventory, 229)) raw = Math.ceil(raw * 0.4); // военная броня
   if (enchanted(c, 242)) raw = Math.ceil(raw * 0.7); // чары защиты
+  if (countOf(c.rec.inventory, 246)) raw = Math.ceil(raw * 0.7); // щит
   const now = Date.now();
   if (now - (c.lastHurt || 0) < 450) return false;
   const dmg = damageAfterArmor(raw, c.rec.inventory);
@@ -341,7 +342,10 @@ function hurt(c, raw, cause) {
   const [ws] = findClient(c);
   if (ws) { pushHealth(c); pushInv(ws, c.rec); }
   broadcastArmor(c);
-  if (c.rec.health <= 0) respawnPlayer(c, cause);
+  if (c.rec.health <= 0 && countOf(c.rec.inventory, 247)) { // тотем бессмертия
+    takeFromInv(c.rec.inventory, 247, 1); c.rec.health = MAX_HEALTH;
+    if (ws) { pushHealth(c); pushInv(ws, c.rec); send(ws, { t: 'chat', sys: true, kind: 'info', text: 'Тотем спас вам жизнь!' }); }
+  } else if (c.rec.health <= 0) respawnPlayer(c, cause);
   return true;
 }
 function rayBoxDistance(origin, direction, pos, maxRange) {
@@ -805,7 +809,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1157,6 +1161,59 @@ function enchant(ws, c, parts, reply) {
   send(ws, { t: 'ench', rows });
 }
 
+// баны, телепортация и орбитальный удар
+const bansFile = path.join(path.dirname(PLAYERS_FILE), 'bans.json');
+let bans = readJSON(bansFile, []) || [];
+const tpRequests = new Map();
+const findEntry = (nick) => [...clients].find(([, o]) => o.rec.nick.toLowerCase() === String(nick || '').toLowerCase());
+const isBoss = (c) => c.rec.owner || (c.rec.admin && !c.rec.until?.admin);
+const goTo = (c, t) => setPlayerDim(c, t.dim, { x: t.pos.x, y: t.pos.y, z: t.pos.z });
+function social(ws, c, cmd, parts, reply) {
+  const name = String(parts[1] || ''), key = name.toLowerCase(), target = findEntry(name);
+  if (cmd === 'ban' || cmd === 'unban') {
+    if (!isBoss(c)) return reply('Только владелец и постоянные админы', 'error');
+    if (!name) return reply('Напишите ник', 'error');
+    const p = players[key];
+    if (cmd === 'ban' && (key === c.key || p?.owner || (p?.admin && !c.rec.owner))) return reply('Этого игрока банить нельзя', 'error');
+    bans = bans.filter((b) => b !== key);
+    if (cmd === 'ban') bans.push(key);
+    try { fs.writeFileSync(bansFile, JSON.stringify(bans)); } catch {}
+    if (cmd === 'ban' && target) { send(target[0], { t: 'joinError', error: 'Вы заблокированы' }); target[0].close(); }
+    return reply(cmd === 'ban' ? `${name} заблокирован` : `${name} разблокирован`);
+  }
+  if (cmd === 'tpaccept') {
+    const req = tpRequests.get(c.key), from = req && req.end > Date.now() && findEntry(req.from);
+    tpRequests.delete(c.key);
+    if (!from) return reply('Нет активных запросов', 'error');
+    goTo(from[1], c);
+    return reply('Игрок телепортирован к вам');
+  }
+  if (!target || target[1] === c) return reply('Игрок не найден', 'error');
+  if (cmd === 'tp') return c.rec.admin || c.rec.owner ? goTo(c, target[1]) : reply('Для игроков: /tpa ник', 'error');
+  tpRequests.set(target[1].key, { from: c.rec.nick, end: Date.now() + 60000 });
+  send(target[0], { t: 'chat', sys: true, kind: 'info', text: `${c.rec.nick} хочет телепортироваться к вам: /tpaccept (60 сек)` });
+  reply('Запрос отправлен');
+}
+let lastOrbital = 0;
+function orbital(c, parts, reply) {
+  const x = Math.floor(Number(parts[1])), z = Math.floor(Number(parts[2])), boss = c.rec.admin || c.rec.owner;
+  if (parts.length < 3 || !Number.isFinite(x) || !Number.isFinite(z) || !worldContains(c.dim, x, z)) return reply('Неверные координаты', 'error');
+  if (!countOf(c.rec.inventory, 249)) return reply('Нужен предмет «Орбитальный удар»', 'error');
+  if (Date.now() - lastOrbital < 30000) return reply('Перезарядка 30 секунд', 'error');
+  if (!boss && c.rec.coins < 500) return reply('Удар стоит 500 монет', 'error');
+  if (!boss) { c.rec.coins -= 500; pushState(c.key); scheduleSave(); }
+  lastOrbital = Date.now();
+  sysChat(`☄️ ${c.rec.nick} вызвал орбитальный удар по ${x}, ${z}. 5 секунд!`, 'info');
+  const dim = c.dim;
+  setTimeout(() => {
+    const w = W(dim);
+    let y = HEIGHT - 1;
+    while (y > 1 && !BLOCKS[w.getBlock(x, y, z)]?.solid) y--;
+    for (const dy of [0, -7]) explode(w, { ...c, dim }, { x, y: y + dy, z });
+    broadcast({ t: 'boom', x, y, z }, null, dim);
+  }, 5000);
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1170,6 +1227,8 @@ function handleCommand(ws, c, text) {
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
     case 'bigtv': bigtv(ws, c, reply); break;
+    case 'ban': case 'unban': case 'tp': case 'tpa': case 'tpaccept': social(ws, c, cmd, parts, reply); break;
+    case 'orbital': orbital(c, parts, reply); break;
     case 'ench': enchant(ws, c, parts, reply); break;
     case 'box': box(ws, c, parts, reply); break;
     case 'eat': eat(ws, c, reply); break;
@@ -1188,7 +1247,7 @@ function handleCommand(ws, c, text) {
     case 'abuse': abuse(c, parts, reply); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk, /bigtv, /play, /ray' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
+      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk, /bigtv, /play, /ray, /tpa, /tpaccept, /tp, /ban, /unban' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
       break;
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
@@ -1238,6 +1297,7 @@ wss.on('connection', (ws) => {
       const nick = String(m.nick || '').trim();
       if (!NICK_RE.test(nick)) return send(ws, { t: 'joinError', error: 'Ник: 2–16 символов, буквы, цифры, _ - .' });
       const key = nick.toLowerCase();
+      if (bans.includes(key)) return send(ws, { t: 'joinError', error: 'Вы заблокированы на этом сервере' });
       if (findOnline(key)) return send(ws, { t: 'joinError', error: 'Игрок с таким ником уже в игре' });
       const token = String(m.token || '');
       if (token.length < 16) return send(ws, { t: 'joinError', error: 'Ошибка клиента (нет токена)' });
