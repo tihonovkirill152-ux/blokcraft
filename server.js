@@ -330,7 +330,7 @@ function hurt(c, raw, cause) {
   if (!c || c.rec.creative) return false;
   ensureInv(c.rec);
   if (countOf(c.rec.inventory, 229)) raw = Math.ceil(raw * 0.4); // военная броня
-  if (countOf(c.rec.inventory, 242)) raw = Math.ceil(raw * 0.7); // чары защиты
+  if (enchanted(c, 242)) raw = Math.ceil(raw * 0.7); // чары защиты
   const now = Date.now();
   if (now - (c.lastHurt || 0) < 450) return false;
   const dmg = damageAfterArmor(raw, c.rec.inventory);
@@ -395,7 +395,7 @@ function attackPlayer(ws, c, w) {
   if (now - (c.lastAttack || 0) < (item.id === 224 ? 110 : item.id === 225 ? 1500 : 450)) return;
   c.lastAttack = now;
   let ammoText = '';
-  const power = countOf(c.rec.inventory, weapon.weapon === 'ranged' ? 241 : 240) ? 1.5 : 1;
+  const power = enchanted(c, weapon.weapon === 'ranged' ? 241 : 240) ? 1.5 : 1;
   if (weapon.weapon === 'ranged') {
     const [ammo, size, reload] = AMMO[item.id] || AMMO[I.PISTOL];
     const mag = c.rec.mag || (c.rec.mag = {});
@@ -447,7 +447,7 @@ function attackPlayer(ws, c, w) {
     z: origin.z + direction.z * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
   });
   const hit = !!(nearest && !boom && hurt(nearest, Math.ceil(weapon.damage * power), `от игрока ${c.rec.nick}`));
-  if (hit && countOf(c.rec.inventory, 244)) ignite(c.dim, Math.floor(nearest.pos.x), Math.floor(nearest.pos.y), Math.floor(nearest.pos.z), 0);
+  if (hit && enchanted(c, 244)) ignite(c.dim, Math.floor(nearest.pos.x), Math.floor(nearest.pos.y), Math.floor(nearest.pos.z), 0);
   const distance = nearest || prey ? nearestDistance : shotDistance;
   broadcast({
     t: 'shot', boom, by: c.id, ammoText,
@@ -805,7 +805,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1133,6 +1133,30 @@ function shootZombie(c, o, d, range, dmg) {
   return false;
 }
 
+// стол чар: книга тратится, чар остаётся на предмете
+function enchanted(c, book) {
+  const inv = c.rec.inventory;
+  const worn = [inv.hotbar[c.rec.sel | 0], ...(inv.armor || []), ...[...inv.hotbar, ...inv.slots].filter((s) => s?.id === 229)];
+  return worn.some((s) => s?.ench?.includes(book));
+}
+const BOOK_FOR = (id) => id === 229 || isArmor(id) ? [242, 245] : ITEMS[id]?.weapon === 'ranged' ? [241, 244] : isTool(id) || ITEMS[id]?.damage ? [240, 243, 244] : [];
+function enchant(ws, c, parts, reply) {
+  const inv = c.rec.inventory, all = () => [...inv.hotbar, ...inv.slots];
+  const w = W(c.dim), px = Math.floor(c.pos.x), py = Math.floor(c.pos.y), pz = Math.floor(c.pos.z);
+  let near = false;
+  for (let x = -6; x <= 6; x++) for (let y = -4; y <= 5; y++) for (let z = -6; z <= 6; z++) if (w.getBlock(px + x, py + y, pz + z) === B.ENCHANT) near = true;
+  if (!near) return reply('Подойдите к столу чар', 'error');
+  if (parts[1] !== undefined) {
+    const item = all()[Number(parts[1])], book = Number(parts[2]);
+    if (!item || !BOOK_FOR(item.id).includes(book) || item.ench?.includes(book) || !countOf(inv, book)) return reply('Так зачаровать нельзя', 'error');
+    takeFromInv(inv, book, 1); item.ench = [...(item.ench || []), book];
+    pushInv(ws, c.rec); scheduleSave(); reply('Зачаровано!');
+  }
+  const rows = [];
+  all().forEach((s, i) => { if (s) for (const b of BOOK_FOR(s.id)) if (!s.ench?.includes(b) && countOf(inv, b)) rows.push({ i, id: s.id, book: b }); });
+  send(ws, { t: 'ench', rows });
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1146,6 +1170,7 @@ function handleCommand(ws, c, text) {
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
     case 'bigtv': bigtv(ws, c, reply); break;
+    case 'ench': enchant(ws, c, parts, reply); break;
     case 'box': box(ws, c, parts, reply); break;
     case 'eat': eat(ws, c, reply); break;
     case 'ray': { const d = c.dim === 'heaven' ? 'overworld' : 'heaven'; setPlayerDim(c, d, spawnPoint(d)); break; }
@@ -1483,7 +1508,7 @@ setInterval(tickScreens, 100);
 setInterval(tickFires, 500);
 setInterval(tickZombies, 200);
 setInterval(() => { // чары регенерации
-  for (const c of clients.values()) if (c.rec.health > 0 && c.rec.health < MAX_HEALTH && countOf(c.rec.inventory, 245)) { c.rec.health = Math.min(MAX_HEALTH, c.rec.health + 1); pushState(c.key); }
+  for (const c of clients.values()) if (c.rec.health > 0 && c.rec.health < MAX_HEALTH && enchanted(c, 245)) { c.rec.health = Math.min(MAX_HEALTH, c.rec.health + 1); pushState(c.key); }
 }, 3000);
 buildSpawn(); // после объявления сохранения
 server.listen(PORT, '0.0.0.0', () => {
