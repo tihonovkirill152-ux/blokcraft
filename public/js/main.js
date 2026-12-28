@@ -418,41 +418,6 @@ function device(kind) {
       btn(screen, 'Rutube', () => open('https://rutube.ru'));
       screen.appendChild(view);
     },
-    '🌐 MineGoogle': () => {
-      const q = field('input', 'Поиск или адрес сайта');
-      const url = () => {
-        const v = q.value.trim();
-        return /^(https?:\/\/)?[^\s/]+\.[a-zа-я]{2,}(\/\S*)?$/i.test(v) ? 'https://' + v.replace(/^https?:\/\//i, '') : 'https://www.google.com/search?q=' + encodeURIComponent(v);
-      };
-      btn(screen, '🔍 Найти / открыть', () => { if (q.value.trim()) open(url()); });
-    },
-    '🛍 Игры': () => {
-      const key = 'bc_games_' + kind;
-      const load = () => { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } };
-      const link = field('input', 'Ссылка на игру (https://…)');
-      const list = document.createElement('div');
-      const save = (a) => { localStorage.setItem(key, JSON.stringify(a)); draw(); };
-      const add = (url) => {
-        if (!/^https:\/\/[^\s]+\.[^\s]+/i.test(url)) return toast('Нужна ссылка, начинающаяся с https://');
-        if (!load().includes(url)) save([...load(), url]);
-      };
-      const draw = () => {
-        list.textContent = '';
-        for (const url of load()) {
-          const row = document.createElement('div'); row.append(url.replace('https://', '').slice(0, 30) + ' ');
-          btn(row, '▶️ Играть', () => runGame(url));
-          btn(row, '↗️ Вкладка', () => open(url));
-          btn(row, '🗑 Удалить', () => save(load().filter((u) => u !== url)));
-          list.appendChild(row);
-        }
-      };
-      btn(screen, '⬇️ Скачать по ссылке', () => add(link.value.trim()));
-      btn(screen, '+ Roblox', () => add('https://www.roblox.com/'));
-      btn(screen, '+ Minecraft', () => add('https://www.minecraft.net/'));
-      btn(screen, 'Открыть Google Play', () => open('https://play.google.com/store/games'));
-      screen.appendChild(list); draw();
-      blokMarket(screen, 'bc_store_' + kind, btn);
-    },
     '🧮 Калькулятор': () => {
       const i = field('input', 'Например 12*5+3'), out = document.createElement('h3');
       btn(screen, '=', () => {
@@ -466,12 +431,7 @@ function device(kind) {
       i.value = localStorage.getItem('bc_notes') || '';
       i.oninput = () => localStorage.setItem('bc_notes', i.value);
     },
-    '💬 Сообщения': () => {
-      const i = field('input', 'Сообщение всем игрокам');
-      btn(screen, 'Отправить', () => { if (i.value.trim()) send({ t: 'chat', text: i.value.trim() }); i.value = ''; });
-    },
-    '🎒 Рюкзак': () => send({ t: 'chat', text: '/box pack' }),
-    '🗑 Вещи': () => send({ t: 'chat', text: '/box inv' }),
+    '💬 Чаты': () => chats(screen, field, btn),
     '🛒 Магазин': () => send({ t: 'chat', text: '/buy' }),
     '⚖️ Аукцион': () => send({ t: 'chat', text: '/ayk' }),
     '🎵 TikTok': () => open('https://www.tiktok.com'),
@@ -935,6 +895,56 @@ function digGame(wrap, info, btn, key) {
     localStorage.setItem(store, JSON.stringify(st)); draw();
   };
   draw();
+}
+// чаты с друзьями
+const readChats = () => { try { return JSON.parse(localStorage.getItem('bc_chats')) || {}; } catch { return {}; } };
+let chatDraw = null;
+function gotDm(m) {
+  const mine = m.from === localStorage.getItem('bc_nick'), friend = (mine ? m.to : m.from).toLowerCase(), all = readChats();
+  all[friend] = [...(all[friend] || []), `${m.from}: ${m.text}`].slice(-30);
+  localStorage.setItem('bc_chats', JSON.stringify(all));
+  if (!mine) toast(`Сообщение от ${m.from}`);
+  chatDraw?.();
+}
+function chats(screen, field, btn) {
+  const nick = field('input', 'Ник друга'), list = document.createElement('div'), view = document.createElement('div');
+  let open = '';
+  btn(screen, '➕ Добавить', () => {
+    const n = nick.value.trim().toLowerCase();
+    if (!n || /\s/.test(n)) return;
+    const all = readChats(); all[n] ||= []; localStorage.setItem('bc_chats', JSON.stringify(all)); open = n; nick.value = ''; chatDraw();
+  });
+  screen.append(list, view);
+  const text = field('input', 'Сообщение');
+  btn(screen, 'Отправить', () => { if (!open) return toast('Выберите друга'); if (text.value.trim()) send({ t: 'chat', text: `/dm ${open} ${text.value.trim()}` }); text.value = ''; });
+  chatDraw = () => {
+    if (!list.isConnected) return;
+    list.textContent = ''; view.textContent = '';
+    for (const n of Object.keys(readChats())) btn(list, n === open ? `💬 ${n}` : n, () => { open = n; chatDraw(); });
+    for (const line of readChats()[open] || []) { const p = document.createElement('div'); p.textContent = line; view.appendChild(p); }
+  };
+  chatDraw();
+}
+// Искорка: свой маленький робот-кристалл
+let botIds = [];
+const botMeshes = new Map(), botPos = new THREE.Vector3();
+function makeBot() {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: 0x38d6ff })));
+  for (const x of [-0.07, 0.07]) { const eye = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: 0x10204a })); eye.position.set(x, 0.02, 0.17); g.add(eye); }
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff66c4 })); tip.position.y = 0.32; g.add(tip);
+  scene.add(g); return g;
+}
+function moveBots() {
+  for (const id of botIds) {
+    if (id === myId) botPos.set(0.9, -0.3, -1.8).applyAxisAngle(THREE.Object3D.DEFAULT_UP, P.yaw).add(camera.position);
+    else { const other = remotes.get(id); if (!other) continue; other.av.head.getWorldPosition(botPos); botPos.x += 0.8; }
+    let g = botMeshes.get(id);
+    if (!g) { g = makeBot(); g.position.copy(botPos); botMeshes.set(id, g); }
+    botPos.y += Math.sin(performance.now() / 300) * 0.08;
+    g.position.lerp(botPos, 0.08); g.lookAt(camera.position);
+  }
+  for (const [id, g] of botMeshes) if (!botIds.includes(id) || (id !== myId && !remotes.has(id))) { scene.remove(g); botMeshes.delete(id); }
 }
 function homes(m) {
   market('Дома', []);
@@ -1690,6 +1700,8 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'dm': gotDm(m); break;
+    case 'bots': botIds = m.ids; break;
     case 'boom': flash(new THREE.Vector3(m.x, m.y, m.z), 12, 900); flash(new THREE.Vector3(m.x, m.y + 20, m.z), 3, 500); break;
     case 'ench': market('Стол чар', m.rows.map((r) => [`${itemName(r.id)} + ${itemName(r.book).replace('Книга: ', '')}`, 'Зачаровать', `/ench ${r.i} ${r.book}`]));
       if (!m.rows.length) $('market').lastChild.textContent = 'Нужны книга чар и подходящий предмет в инвентаре'; break;
@@ -1699,7 +1711,7 @@ function handle(m, nick) {
     case 'screen': drawScreen(m); break;
     case 'pad': gamepad(m); break;
     case 'device': device(m.kind); break;
-    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ['🎮 Приставка с экраном 8×5 — 500 🪙', 'Поставить', '/bigtv'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
+    case 'shop': market('Магазин', [['🏠 Дома', 'Открыть', '/house'], ['✨ Помощник Искорка — 100000000 🪙', 'Купить', '/бот купить'], ['🎮 Приставка с экраном 8×5 — 500 🪙', 'Поставить', '/bigtv'], ...m.items.map((i) => [`${itemName(i.id)} ×${i.n} — ${i.price} 🪙`, 'Купить', `/buy ${i.k}`])]); break;
     case 'ayk': market(`Аукцион · у вас ${m.coins} 🪙`, m.lots.map((l) => [`${itemName(l.id)} ×${l.n} — ${l.price} 🪙 (${l.seller})`, l.mine ? 'Снять' : 'Купить', `/ayk ${l.mine ? 'cancel' : 'buy'} ${l.uid}`]), true); break;
     case 'mobs': showMobs(m); break;
     case 'workbench': workOpen = !!m.open; if (workOpen) openUI('inv'); else if (uiOpen === 'inv') renderInventory(); break;
@@ -1925,6 +1937,7 @@ function frame(now) {
   }
   scene.userData.clouds.offset.x += dt * 0.002;
   updateNight();
+  moveBots();
   showCoords();
   placeVideos();
   for (let i = bullets.length - 1; i >= 0; i--) {
