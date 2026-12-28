@@ -734,6 +734,28 @@ function drawZombies(list) {
   }
   for (const [id, g] of zombieMeshes) if (!alive.has(id) || currentDim !== 'overworld') { scene.remove(g); zombieMeshes.delete(id); }
 }
+let coordsEl = null;
+function showCoords() {
+  if (!coordsEl) {
+    coordsEl = document.createElement('div');
+    coordsEl.style.cssText = 'position:fixed;left:8px;top:76px;z-index:20;background:#0008;color:#fff;padding:4px 8px;font:14px monospace;pointer-events:none';
+    document.body.appendChild(coordsEl);
+  }
+  const text = `X ${Math.floor(P.pos.x)}  Y ${Math.floor(P.pos.y)}  Z ${Math.floor(P.pos.z)}`;
+  if (coordsEl.textContent !== text) coordsEl.textContent = text;
+}
+function orbitalMenu() {
+  market('Орбитальный удар', []);
+  const box = $('market');
+  box.lastChild.textContent = 'Координаты цели (удар через 5 секунд):';
+  box.onkeydown = (e) => e.stopPropagation();
+  const [x, z] = ['X', 'Z'].map((n) => {
+    const i = document.createElement('input'); i.type = 'number'; i.placeholder = n; i.style.cssText = 'width:90px;padding:8px;margin:4px'; box.appendChild(i); return i;
+  });
+  const b = document.createElement('button'); b.textContent = '☄️ Ударить'; b.style.cssText = 'padding:10px 16px;font-size:16px';
+  b.onclick = () => { send({ t: 'chat', text: `/orbital ${x.value} ${z.value}` }); closeUI(); };
+  box.appendChild(b);
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -859,6 +881,7 @@ function doPlace(t) {
   const held = heldId();
   const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
+  if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
@@ -1480,6 +1503,7 @@ function handle(m, nick) {
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
+    case 'boom': flash(new THREE.Vector3(m.x, m.y, m.z), 12, 900); flash(new THREE.Vector3(m.x, m.y + 20, m.z), 3, 500); break;
     case 'ench': market('Стол чар', m.rows.map((r) => [`${itemName(r.id)} + ${itemName(r.book).replace('Книга: ', '')}`, 'Зачаровать', `/ench ${r.i} ${r.book}`]));
       if (!m.rows.length) $('market').lastChild.textContent = 'Нужны книга чар и подходящий предмет в инвентаре'; break;
     case 'skin': skins.set(m.id, m.skin); applySkin(m.id); break;
@@ -1714,6 +1738,7 @@ function frame(now) {
   }
   scene.userData.clouds.offset.x += dt * 0.002;
   updateNight();
+  showCoords();
   placeVideos();
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];

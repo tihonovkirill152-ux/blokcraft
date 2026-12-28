@@ -236,6 +236,10 @@ export function toolIcon(id) {
   else if (id >= 240 && id <= 245) { const gem = [[230, 60, 60], [255, 160, 30], [80, 150, 255], [80, 220, 120], [255, 110, 20], [255, 100, 180]][id - 240];
     for (let y = 2; y < 14; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, x > 10 ? [235, 225, 195] : x < 5 ? [85, 40, 110] : [140, 70, 180]);
     for (let y = 6; y < 10; y++) for (let x = 6; x < 9; x++) px(ctx, x, y, gem); }
+  else if (id === 246) { for (let y = 1; y < 15; y++) for (let x = 3; x < 13; x++) if (y < 10 || (x > y - 7 && x < 22 - y)) px(ctx, x, y, x === 7 || x === 8 || y === 5 ? [210, 210, 215] : [130, 90, 50]); }
+  else if (id === 247) { for (let y = 2; y < 15; y++) for (let x = 4; x < 12; x++) if (!(y > 9 && (x < 6 || x > 9))) px(ctx, x, y, (y === 4 && (x === 6 || x === 9)) ? [40, 160, 90] : [240, 200, 60]); for (const x of [2, 3, 12, 13]) for (let y = 7; y < 9; y++) px(ctx, x, y, [240, 200, 60]); }
+  else if (id === 248) { for (let i = 5; i < 15; i++) { px(ctx, i, 15 - i, [225, 232, 240]); px(ctx, i, 14 - i, [160, 170, 185]); } for (let i = 1; i < 5; i++) px(ctx, i, 15 - i, [150, 30, 40]); px(ctx, 4, 9, [30, 30, 30]); px(ctx, 6, 11, [30, 30, 30]); }
+  else if (id === 249) { for (let y = 5; y < 14; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, [55, 60, 75]); for (let y = 7; y < 11; y++) for (let x = 6; x < 10; x++) px(ctx, x, y, [240, 50, 50]); for (let y = 1; y < 5; y++) px(ctx, 11, y, [200, 200, 210]); }
   else if (id === 230) { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) px(ctx, x, y, [45, 45, 52]); px(ctx, 7, 3, [230, 50, 50]); for (const y of [6, 8, 10, 12]) for (const x of [6, 9]) px(ctx, x, y, [200, 200, 205]); }
   else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }
