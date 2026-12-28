@@ -130,10 +130,10 @@ export function stack(id, n = 1, dur) {
   return st;
 }
 
-Object.assign(ITEMS, { [I.BULLET]: { name: 'Патроны пистолета' }, 226: { name: 'Патроны винтовки' }, 227: { name: 'Патроны AK-47' }, 228: { name: 'Ракета базуки' }, 229: { name: 'Военная броня' }, 230: { name: 'Пульт' }, 231: { name: 'Хлеб' }, 232: { name: 'Жареное мясо' }, 233: { name: 'Машина' }, 234: { name: 'Телефон' }, 235: { name: 'Samsung Galaxy 11' }, 236: { name: 'iPhone 18' }, 237: { name: 'Планшет' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' }, 246: { name: 'Щит' }, 247: { name: 'Тотем бессмертия' }, 248: { name: 'Катана', weapon: 'melee', damage: 30, range: 4 }, 249: { name: 'Орбитальный удар' }, 240: { name: 'Книга: Острота' }, 241: { name: 'Книга: Сила' }, 242: { name: 'Книга: Защита' }, 243: { name: 'Книга: Эффективность' }, 244: { name: 'Книга: Воспламенение' }, 245: { name: 'Книга: Регенерация' } });
+Object.assign(ITEMS, { [I.BULLET]: { name: 'Патроны пистолета' }, 226: { name: 'Патроны винтовки' }, 227: { name: 'Патроны AK-47' }, 228: { name: 'Ракета базуки' }, 229: { name: 'Военная броня' }, 230: { name: 'Пульт' }, 231: { name: 'Хлеб' }, 232: { name: 'Жареное мясо' }, 233: { name: 'Машина' }, 234: { name: 'Телефон' }, 235: { name: 'Samsung Galaxy 11' }, 236: { name: 'iPhone 18' }, 237: { name: 'Планшет' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' }, 250: { name: 'Яблоко' }, 251: { name: 'Бургер' }, 252: { name: 'Пицца' }, 253: { name: 'Торт' }, 254: { name: 'Морковь' }, 255: { name: 'Суп' }, 256: { name: 'Арбуз' }, 257: { name: 'Мороженое' }, 258: { name: 'Игровая приставка' }, 259: { name: 'Джойстик' }, 260: { name: 'Игровой телевизор 4×2' }, 246: { name: 'Щит' }, 247: { name: 'Тотем бессмертия' }, 248: { name: 'Катана', weapon: 'melee', damage: 30, range: 4 }, 249: { name: 'Орбитальный удар' }, 240: { name: 'Книга: Острота' }, 241: { name: 'Книга: Сила' }, 242: { name: 'Книга: Защита' }, 243: { name: 'Книга: Эффективность' }, 244: { name: 'Книга: Воспламенение' }, 245: { name: 'Книга: Регенерация' } });
 
 export const GIVEABLE = [
-  246, 247, 248, 249,
+  246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260,
   240, 241, 242, 243, 244, 245,
   I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
   I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD,
@@ -650,8 +650,9 @@ export function returnCraftItems(inv) {
 
 export const CREATIVE_TABS = [
   { id: 'blocks', name: 'Блоки', ids: PLACEABLE },
-  { id: 'tools', name: 'Инструменты', ids: [...TOOLS, 248, 249] },
+  { id: 'tools', name: 'Инструменты', ids: [...TOOLS, 248, 249, 260, 258, 259] },
   { id: 'armor', name: 'Броня', ids: [...ARMORS, 229, 246, 247] },
+  { id: 'food', name: 'Еда', ids: [231, 232, 250, 251, 252, 253, 254, 255, 256, 257] },
   { id: 'ench', name: 'Чары', ids: [240, 241, 242, 243, 244, 245] },
   { id: 'items', name: 'Предметы', ids: [I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
 ];

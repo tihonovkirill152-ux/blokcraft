@@ -543,6 +543,7 @@ function drawScreen(m) {
   }
   clearTimeout(s.timer); // экран исчезает, если сервер перестал о нём сообщать
   setVideo(s, m.video, m.vt);
+  s.mesh.scale.set((m.w || 8) / 8, (m.h || 5) / 5, 1);
   s.timer = setTimeout(() => { setVideo(s, ''); scene.remove(s.mesh); s.tex.dispose(); tvs.delete(m.id); }, 3000);
   const g = s.canvas.getContext('2d');
   g.fillStyle = '#05101f'; g.fillRect(0, 0, 320, 200);
@@ -560,6 +561,7 @@ function drawScreen(m) {
     g.fillRect(m.ball[0] * 320 - 5, m.ball[1] * 200 - 5, 10, 10);
   }
   if (!m.active) g.fillText('Нажмите, чтобы играть', 160, 170);
+  if (m.off) { g.fillStyle = '#000'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#fff'; g.fillText('Подключите приставку', 160, 105); }
   s.tex.needsUpdate = true;
 }
 function gamepad(m) {
@@ -793,7 +795,7 @@ function orbitalMenu() {
   box.appendChild(b);
 }
 // БлокМаркет: свои мини-игры, которые «скачиваются» на устройство
-const MINI = { snake: '🐍 Змейка', tap: '🪙 Кликер', xo: '❌ Крестики-нолики' };
+const MINI = { snake: '🐍 Змейка', tap: '🪙 Кликер', xo: '❌ Крестики-нолики', obby: '🏃 Паркур: 20 уровней', dig: '⛏️ Стройка 2D' };
 function blokMarket(screen, key, btn) {
   const wrap = document.createElement('div'); screen.appendChild(wrap);
   const have = () => (localStorage.getItem(key) || '').split(',').filter((g) => MINI[g]);
@@ -818,7 +820,9 @@ function blokMarket(screen, key, btn) {
     wrap.textContent = '';
     btn(wrap, '← В магазин', list);
     const info = document.createElement('h3'); wrap.appendChild(info);
-    if (id === 'tap') {
+    if (id === 'obby') obbyGame(wrap, info, btn);
+    else if (id === 'dig') digGame(wrap, info, btn, key);
+    else if (id === 'tap') {
       let n = 0;
       const b = btn(wrap, '🪙', () => { info.textContent = `Очки: ${++n}`; });
       b.style.cssText = 'font-size:80px;padding:20px 40px'; info.textContent = 'Нажимайте на монету';
@@ -863,6 +867,75 @@ function blokMarket(screen, key, btn) {
     }
   };
   list();
+}
+function gameCanvas(wrap, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.style.cssText = 'display:block;width:100%;max-width:480px;touch-action:none;background:#8cc8ff';
+  wrap.appendChild(c); return c;
+}
+function obbyGame(wrap, info, btn) {
+  const c = gameCanvas(wrap, 320, 180), g = c.getContext('2d'), keys = {};
+  const bar = document.createElement('div'); wrap.appendChild(bar);
+  for (const [t, k] of [['◀', 'l'], ['▶', 'r'], ['⤒ Прыжок', 'j']]) {
+    const b = btn(bar, t, null); b.style.cssText += ';font-size:22px;touch-action:none;user-select:none';
+    b.onpointerdown = () => { keys[k] = true; };
+    b.onpointerup = b.onpointerleave = b.onpointercancel = () => { keys[k] = false; };
+  }
+  let level = 1, x, y, vy, ground, plats;
+  const spawn = () => { x = 10; y = 100; vy = 0; ground = false; };
+  const build = () => { // каждый уровень всегда одинаковый, дальше — уже и выше
+    plats = [[0, 140, 40]];
+    let px = 40, py = 140;
+    for (let i = 0; i < 5 + level; i++) {
+      px += 24 + ((level * 7 + i * 13) % 18); py = Math.max(80, Math.min(150, py + ((i * 29 + level * 11) % 41) - 20));
+      const w = Math.max(18, 40 - level); plats.push([px, py, w]); px += w;
+    }
+    spawn();
+  };
+  build();
+  const timer = setInterval(() => {
+    if (!c.isConnected) return clearInterval(timer);
+    x += ((keys.r ? 1 : 0) - (keys.l ? 1 : 0)) * 2.6;
+    if (keys.j && ground) vy = -7;
+    const feet = y + 14; vy += 0.45; y += vy; ground = false;
+    for (const [px, py, w] of plats) if (vy >= 0 && x + 10 > px && x < px + w && feet <= py + 1 && y + 14 >= py) { y = py - 14; vy = 0; ground = true; }
+    if (y > 200) spawn();
+    const [fx, fy, fw] = plats[plats.length - 1];
+    if (ground && x + 10 > fx && x < fx + fw && y + 14 === fy) { if (level === 20) { info.textContent = 'Все 20 уровней пройдены!'; clearInterval(timer); return; } level++; build(); return; }
+    const cam = Math.max(0, x - 120);
+    g.clearRect(0, 0, 320, 180);
+    g.fillStyle = '#5a8f3c'; for (const [px, py, w] of plats) g.fillRect(px - cam, py, w, 8);
+    g.fillStyle = '#ffd400'; g.fillRect(fx + fw / 2 - cam, fy - 22, 14, 10); g.fillRect(fx + fw / 2 - cam, fy - 22, 2, 22);
+    g.fillStyle = '#c33'; g.fillRect(x - cam, y, 10, 14);
+    info.textContent = `Уровень ${level} из 20`;
+  }, 25);
+}
+function digGame(wrap, info, btn, key) {
+  const W0 = 16, H0 = 12, store = key + '_world';
+  const colors = ['#8cc8ff', '#5cab3a', '#8a5a32', '#888888', '#a87c46', '#3fd9d9'], names = ['', 'Трава', 'Земля', 'Камень', 'Дерево', 'Алмаз'];
+  let st;
+  try { st = JSON.parse(localStorage.getItem(store)); } catch {}
+  const fresh = () => ({ map: Array.from({ length: W0 * H0 }, (_, i) => { const y = Math.floor(i / W0); return y < 5 ? 0 : y === 5 ? 1 : y < 8 ? 2 : Math.random() < 0.06 ? 5 : 3; }), bag: [0, 0, 0, 0, 10, 0] });
+  if (st?.map?.length !== W0 * H0) st = fresh();
+  let pick = 0;
+  const c = gameCanvas(wrap, W0 * 20, H0 * 20), g = c.getContext('2d');
+  const bar = document.createElement('div'); wrap.appendChild(bar);
+  const draw = () => {
+    st.map.forEach((v, i) => { g.fillStyle = colors[v]; g.fillRect((i % W0) * 20, Math.floor(i / W0) * 20, 20, 20); if (v) { g.strokeStyle = '#0003'; g.strokeRect((i % W0) * 20, Math.floor(i / W0) * 20, 20, 20); } });
+    info.textContent = pick ? `Ставим: ${names[pick]}` : 'Копаем: нажимайте на блоки';
+    bar.textContent = '';
+    btn(bar, '⛏️ Копать', () => { pick = 0; draw(); });
+    for (let v = 1; v < 6; v++) if (st.bag[v]) btn(bar, `${names[v]} ${st.bag[v]}`, () => { pick = v; draw(); });
+    btn(bar, '🔄 Новый мир', () => { st = fresh(); pick = 0; localStorage.removeItem(store); draw(); });
+  };
+  c.onpointerdown = (e) => {
+    const box = c.getBoundingClientRect();
+    const i = Math.floor((e.clientY - box.top) / box.height * H0) * W0 + Math.floor((e.clientX - box.left) / box.width * W0);
+    if (!pick && st.map[i]) { st.bag[st.map[i]]++; st.map[i] = 0; }
+    else if (pick && !st.map[i] && st.bag[pick]) { st.map[i] = pick; st.bag[pick]--; if (!st.bag[pick]) pick = 0; }
+    localStorage.setItem(store, JSON.stringify(st)); draw();
+  };
+  draw();
 }
 function homes(m) {
   market('Дома', []);
@@ -990,7 +1063,9 @@ function doPlace(t) {
   const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
   if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
-  if (held === 231 || held === 232) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
+  const kit = { 260: 'tv', 258: 'plug', 259: 'pad' }[held];
+  if (kit) { send({ t: 'chat', text: `/console ${kit}` }); placeCooldown = 0.8; return; }
+  if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
   if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
