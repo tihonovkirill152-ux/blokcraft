@@ -1269,6 +1269,7 @@ function bot(ws, c, cmd, parts, reply) {
     c.rec.coins -= BOT_PRICE; c.rec.bot = true; pushState(c.key); scheduleSave(); return have();
   }
   if (!botBoss(c)) return reply('Вас не подключили к Искорке, пользоваться ею вы не можете', 'error');
+  if (players[botBoss(c)]?.botOff) return reply('Искорка выключена: /настройки', 'error');
   if (!q) return have();
   if (Date.now() - (c.botAt || 0) < 5000) return reply('Подождите пару секунд');
   c.botAt = Date.now();
@@ -1282,7 +1283,7 @@ function bot(ws, c, cmd, parts, reply) {
   askAI(q).then((a) => reply(`Искорка: ${a}`));
 }
 setInterval(() => { // кто сейчас гуляет с помощником
-  const ids = [...clients.values()].filter((c) => c.rec.bot).map((c) => c.id);
+  const ids = [...clients.values()].filter((c) => c.rec.bot && !c.rec.botOff).map((c) => c.id);
   broadcast({ t: 'bots', ids });
 }, 2000);
 function dm(ws, c, parts, reply) {
@@ -1307,6 +1308,11 @@ function handleCommand(ws, c, text) {
     case 'bigtv': bigtv(ws, c, reply); break;
     case 'бот': case 'добавить': case 'удалить': bot(ws, c, cmd, parts, reply); break;
     case 'dm': dm(ws, c, parts, reply); break;
+    case 'настройки': case 'settings': {
+      if (parts[1] === 'bot' && c.rec.bot) { c.rec.botOff = parts[2] === 'off'; scheduleSave(); }
+      send(ws, { t: 'settings', has: !!c.rec.bot, on: !c.rec.botOff, shared: !c.rec.bot && !!botBoss(c) });
+      break;
+    }
     case 'ban': case 'unban': case 'tp': case 'tpa': case 'tpaccept': social(ws, c, cmd, parts, reply); break;
     case 'orbital': orbital(c, parts, reply); break;
     case 'ench': enchant(ws, c, parts, reply); break;
@@ -1326,9 +1332,14 @@ function handleCommand(ws, c, text) {
     case 'phone': reply('Телефон: купите в /buy или возьмите в креативе, затем нажмите ■ с ним в руке'); break;
     case 'abuse': abuse(c, parts, reply); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
-    case 'help': case 'помощь':
-      reply('Команды: /login <пароль>, /list, /spawn, /promo <код>, /buy, /ayk, /bigtv, /play, /ray, /tpa, /tpaccept, /tp, /ban, /unban' + (c.rec.owner ? ', /promo create|delete|list, /kill <ник>, /clear <ник>' : '') + (c.rec.admin ? ', /coins <ник> <±сумма>, /creative <ник> on|off, /fly <ник> on|off, /op <ник>, /deop <ник>, /give <ник> <предмет>, /heal [ник], /dim [ник] мир|ад|энд' : ''));
+    case 'help': case 'помощь': {
+      const list = ['— Команды —', '/help — этот список', '/настройки — помощник и скин', '/login пароль — вход владельца', '/list — кто в игре', '/spawn — на спавн', '/ray — в Рай и обратно',
+        '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать'];
+      if (c.rec.admin) list.push('— Админ —', '/tp ник', '/coins ник сумма', '/creative ник on|off', '/fly ник on|off', '/op ник', '/deop ник', '/give ник предмет', '/heal ник', '/dim ник мир|ад|энд', '/ban ник', '/unban ник');
+      if (c.rec.owner) list.push('— Владелец —', '/kill ник', '/clear ник', '/promo create код награда', '/promo delete код', '/promo list', '/abuse часы или stop', '/бот взять');
+      send(ws, { t: 'help', list });
       break;
+    }
     case 'login':
       if (parts[1] && safeEq(parts[1], ADMIN_PASSWORD)) {
         makeOwner(c.rec); scheduleSave();
