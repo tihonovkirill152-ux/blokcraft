@@ -1063,6 +1063,30 @@ function drawDrops(list) {
   }
   for (const [id, m] of dropMeshes) if (!alive.has(id)) { scene.remove(m); m.material.map.dispose(); m.material.dispose(); dropMeshes.delete(id); }
 }
+// //ID: номера открытых блоков вокруг игрока
+let idTimer = null;
+const idGroup = new THREE.Group(), idMats = new Map();
+function idMaterial(id) {
+  if (!idMats.has(id)) {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 32;
+    const g = cv.getContext('2d'); g.fillStyle = '#000a'; g.fillRect(0, 0, 64, 32); g.fillStyle = '#fff'; g.font = 'bold 22px monospace'; g.textAlign = 'center'; g.fillText('#' + id, 32, 24);
+    idMats.set(id, new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv) }));
+  }
+  return idMats.get(id);
+}
+function drawIds() {
+  idGroup.clear();
+  const bx = Math.floor(P.pos.x), by = Math.floor(P.pos.y), bz = Math.floor(P.pos.z);
+  for (let x = bx - 6; x <= bx + 6; x++) for (let y = by - 2; y <= by + 3; y++) for (let z = bz - 6; z <= bz + 6; z++) {
+    const id = getBlock(x, y, z);
+    if (id === B.AIR || getBlock(x, y + 1, z) !== B.AIR) continue;
+    const s = new THREE.Sprite(idMaterial(id)); s.position.set(x + 0.5, y + 1.2, z + 0.5); s.scale.set(0.4, 0.2, 1); idGroup.add(s);
+  }
+}
+function toggleIds() {
+  if (idTimer) { clearInterval(idTimer); idTimer = null; scene.remove(idGroup); return toast('Номера блоков выключены'); }
+  scene.add(idGroup); drawIds(); idTimer = setInterval(drawIds, 700); toast('Номера блоков включены');
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -1178,6 +1202,10 @@ function doBreak(t) {
 }
 let seat = null;
 function doPlace(t) {
+  const tool = heldId();
+  if (tool === 288) { send({ t: 'chat', text: `//pos ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (tool === 285) { send({ t: 'chat', text: `/bucket ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (tool === 286 || tool === 287) { send({ t: 'chat', text: `/bucket ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
   if (!touchState.down) { // присев, можно ставить блоки на мебель
     if (t.id === B.CHAIR || t.id === B.POUF || t.id === B.BED) {
       seat = t; P.pos.x = t.x + 0.5; P.pos.z = t.z + 0.5; P.pos.y = t.y + (t.id === B.BED ? 0.1 : 0.45);
@@ -1485,13 +1513,17 @@ function renderCreative() {
   let ids = tab.ids || [];
   if (q) ids = [...PLACEABLE, ...Object.keys(ITEMS).map(Number)].filter((id) => itemName(id).toLowerCase().includes(q));
   const list = $('creativeList'); list.innerHTML = '';
+  // самое нужное — в начале вкладки, без поиска и прокрутки
+  if (!q && tab.id === 'blocks') ids = [...new Set([B.CRAFTING_TABLE, B.FURNACE, B.ENCHANT, B.CHEST, B.DOOR, ...ids])];
+  if (!q && tab.id === 'tools') ids = [...new Set([...Object.keys(ITEMS).map(Number).filter((i) => ITEMS[i].weapon), 249, ...ids])];
   for (const id of ids) {
     const st = stack(id, 1);
-    const d = makeSlot(st, {}, (e) => {
-      send({ t: 'invCreative', id, button: e.button || 0 });
-      cursor = stack(id, e.button === 2 ? 1 : maxStack(id));
+    const d = makeSlot(st, {}, () => {});
+    d.onclick = () => { // берём по отпусканию, чтобы пальцем можно было листать
+      send({ t: 'invCreative', id, button: 0 });
+      cursor = stack(id, maxStack(id));
       renderCursor();
-    });
+    };
     list.appendChild(d);
   }
 }
@@ -1515,6 +1547,7 @@ function renderInventory() {
     makeSlot(bag.s2, {}, (e) => slotAction('split2', 0, e)),
     makeSlot(null, { ph: 'Удалить' }, (e) => slotAction('trash', 0, e)), label(' ✖ удалить'), label(''));
   $('invEquip').appendChild(tools);
+  requestAnimationFrame(() => { tools.style.left = pv.offsetLeft + 'px'; tools.style.top = pv.offsetTop + pv.offsetHeight + 6 + 'px'; }); // после отрисовки окна
   $('craft2x2').classList.toggle('hidden', workOpen);
   $('workBox').classList.toggle('hidden', !workOpen);
   if (!workOpen) { bindGrid($('craftGrid'), bag.craft, 'craft'); renderResult($('craftResult'), false); }
@@ -1847,6 +1880,7 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'ids': toggleIds(); break;
     case 'drops': drawDrops(m.list); break;
     case 'claim': claimMenu(m); break;
     case 'zap': zap(m); break;
