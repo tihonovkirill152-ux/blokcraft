@@ -1391,6 +1391,24 @@ setInterval(() => {
   }
 }, 1000);
 
+// сломать дверь по ID ключа: нужен сам ключ в инвентаре или права админа
+function breakDoor(c, parts, reply) {
+  const id = Number(parts[1]), inv = c.rec.inventory;
+  if (!id) return reply('Напишите /дверь ID', 'error');
+  if (!c.rec.admin && !c.rec.owner && ![...inv.hotbar, ...inv.slots].some((s) => s?.lock === id)) return reply('У вас нет ключа с этим ID', 'error');
+  let n = 0;
+  for (const [key, lock] of Object.entries(world2.doors)) {
+    if (lock !== id) continue;
+    const [dim, x, y, z] = key.split(','), w = W(dim);
+    for (const yy of [+y, +y + 1]) {
+      if (![B.DOOR, B.DOOR_OPEN].includes(w.getBlock(+x, yy, +z))) continue;
+      w.setBlock(+x, yy, +z, B.AIR); broadcast({ t: 'block', dim, x: +x, y: yy, z: +z, id: B.AIR }, null, dim);
+    }
+    delete world2.doors[key]; n++;
+  }
+  saveLocks(); reply(n ? `Сломано дверей: ${n}` : 'Дверь с таким ID не найдена', n ? 'info' : 'error');
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1408,6 +1426,7 @@ function handleCommand(ws, c, text) {
     case 'dm': dm(ws, c, parts, reply); break;
     case 'drink': drink(ws, c, reply); break;
     case 'door': door(ws, c, parts, reply); break;
+    case 'дверь': breakDoor(c, parts, reply); break;
     case 'car': car(ws, c, parts, reply); break;
     case 'дубликат': duplicate(ws, c, parts, reply); break;
     case 'настройки': case 'settings': {
@@ -1442,7 +1461,7 @@ function handleCommand(ws, c, text) {
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь': {
       const list = ['— Команды —', '/help — этот список', '/настройки — помощник и скин', '/login пароль — вход владельца', '/list — кто в игре', '/spawn — на спавн', '/ray — в Рай и обратно',
-        '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать', '/дубликат число — копии ключа'];
+        '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать', '/дубликат число — копии ключа', '/дверь ID — сломать свою дверь'];
       if (c.rec.admin) list.push('— Админ —', '/tp ник', '/coins ник сумма', '/creative ник on|off', '/fly ник on|off', '/op ник', '/deop ник', '/give ник предмет', '/heal ник', '/dim ник мир|ад|энд', '/ban ник', '/unban ник');
       if (c.rec.owner) list.push('— Владелец —', '/kill ник', '/clear ник', '/promo create код награда', '/promo delete код', '/promo list', '/abuse часы или stop', '/бот взять');
       send(ws, { t: 'help', list });
