@@ -255,8 +255,14 @@ function moveAxis(axis, d) {
 
 let lastSpace = 0, lastW = 0;
 function physics(dt) {
-  const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.y;
-  const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  let fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.y;
+  let strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  if (ride?.passenger) { // пассажира везёт машина
+    P.pos.x += (ride.x - P.pos.x) * 0.25; P.pos.z += (ride.z - P.pos.z) * 0.25; P.pos.y = ride.y + 0.5; P.vel.x = P.vel.y = P.vel.z = 0; return;
+  }
+  if (ride) { // за рулём: вперёд/назад и поворот
+    fwd = pedal.gas || fwd; P.yaw -= (pedal.turn || strafe) * dt * 2.2; strafe = 0;
+  }
   if (seat) { // сидим, пока не пошли и не прыгнули
     if (Math.abs(fwd) < 0.3 && Math.abs(strafe) < 0.3 && !keys.Space && !touchState.up) { P.vel.x = P.vel.y = P.vel.z = 0; return; }
     P.pos.y = seat.y + 1.05; seat = null;
@@ -963,72 +969,62 @@ function settingsMenu(m) {
 }
 let fastUntil = 0;
 const carMeshes = new Map();
+let ride = null;
+const pedal = { gas: 0, turn: 0 };
+function carControls(show, near) {
+  let box = $('carPad');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'carPad';
+    const make = (parent, text, css, down, up) => {
+      const b = document.createElement('button'); b.textContent = text;
+      b.style.cssText = 'position:fixed;width:84px;height:84px;font-size:36px;border-radius:14px;background:#0007;color:#fff;border:2px solid #fff8;z-index:30;touch-action:none;user-select:none;' + css;
+      b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); down(); };
+      if (up) b.onpointerup = b.onpointercancel = b.onpointerleave = up;
+      b.ontouchstart = (e) => e.stopPropagation();
+      parent.appendChild(b); return b;
+    };
+    const drive = document.createElement('div'); drive.id = 'carDrive'; box.appendChild(drive);
+    make(drive, '⏫', 'left:40px;bottom:120px', () => { pedal.gas = 1; }, () => { pedal.gas = 0; });
+    make(drive, '⏬', 'left:40px;bottom:24px', () => { pedal.gas = -1; }, () => { pedal.gas = 0; });
+    make(drive, '⬅️', 'right:130px;bottom:40px', () => { pedal.turn = -1; }, () => { pedal.turn = 0; });
+    make(drive, '➡️', 'right:30px;bottom:40px', () => { pedal.turn = 1; }, () => { pedal.turn = 0; });
+    make(box, '🔑', 'right:80px;bottom:140px', () => send({ t: 'chat', text: '/car exit' })).id = 'carExit';
+    make(box, '🚗', 'left:50%;top:80px', () => send({ t: 'chat', text: '/car sit' })).id = 'carSit';
+    document.body.appendChild(box);
+  }
+  const driver = show && !show.passenger;
+  $('carDrive').style.display = driver ? '' : 'none';
+  $('carExit').style.display = show ? '' : 'none';
+  $('carSit').style.display = !show && near ? '' : 'none';
+  // пока в машине, прячем обычный джойстик и кнопки
+  for (const id of ['joy', 'touchBtns']) $(id).style.visibility = show ? 'hidden' : '';
+  if (!driver) pedal.gas = pedal.turn = 0;
+}
 function drawCars(list) {
   const alive = new Set();
-  for (const [id, dim, x, y, z, ry, driver] of list) {
+  let mine = null, near = false;
+  for (const [id, dim, x, y, z, ry, driver, riders] of list) {
     alive.add(id);
     let g = carMeshes.get(id);
     if (!g) {
       g = new THREE.Group();
-      for (const [w, h, d, color, px, py, pz] of [[1.5, 0.45, 2.6, 0xd62828, 0, 0.55, 0], [1.3, 0.45, 1.2, 0x9ad4f5, 0, 1, 0.2], ...[[-0.75, -0.85], [0.75, -0.85], [-0.75, 0.85], [0.75, 0.85]].map(([a, b]) => [0.25, 0.55, 0.55, 0x151515, a, 0.28, b])]) {
+      for (const [w, h, d, color, px, py, pz] of [[2.3, 0.6, 4, 0xd62828, 0, 0.75, 0], [2.05, 0.7, 2.1, 0x9ad4f5, 0, 1.4, 0.35], [2.1, 0.12, 2.15, 0xa81e1e, 0, 1.8, 0.35], ...[[-1.15, -1.3], [1.15, -1.3], [-1.15, 1.3], [1.15, 1.3]].map(([a, b]) => [0.35, 0.8, 0.8, 0x151515, a, 0.4, b]), [0.4, 0.2, 0.05, 0xfff2a8, -0.7, 0.8, -2.02], [0.4, 0.2, 0.05, 0xfff2a8, 0.7, 0.8, -2.02]]) {
         const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); part.position.set(px, py, pz); g.add(part);
       }
       scene.add(g); carMeshes.set(id, g);
     }
-    g.visible = dim === currentDim && driver !== myId; // свою изнутри не рисуем, чтобы не закрывала обзор
+    const seat = riders.indexOf(myId), inside = driver === myId || seat >= 0;
+    g.visible = dim === currentDim && !inside; // свою изнутри не рисуем, чтобы не закрывала обзор
     g.position.set(x, y, z); g.rotation.y = ry;
+    if (inside) {
+      const [sx, sz] = [[0.5, -0.3], [-0.5, 0.8], [0.5, 0.8]][seat] || [0, 0];
+      mine = { passenger: seat >= 0, x: x + sx * Math.cos(ry) + sz * Math.sin(ry), y, z: z - sx * Math.sin(ry) + sz * Math.cos(ry) };
+    } else if (dim === currentDim && Math.hypot(x - P.pos.x, z - P.pos.z) < 5 && riders.length < 3) near = true;
   }
   for (const [id, g] of carMeshes) if (!alive.has(id)) { scene.remove(g); carMeshes.delete(id); }
-}
-function slash() {
-  swing = 1;
-  const d = document.createElement('div');
-  d.style.cssText = 'position:fixed;left:50%;top:50%;width:46vmin;height:46vmin;margin:-23vmin;border-radius:50%;border:6px solid transparent;border-top-color:#fff;border-right-color:#fffa;pointer-events:none;z-index:15';
-  document.body.appendChild(d);
-  d.animate([{ transform: 'rotate(-110deg) scale(0.7)', opacity: 1 }, { transform: 'rotate(80deg) scale(1.15)', opacity: 0 }], { duration: 260, easing: 'ease-out' }).onfinish = () => d.remove();
-}
-function zap(m) { // луч помощника
-  const from = botMeshes.get(m.by)?.position;
-  if (!from) return;
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from.clone(), new THREE.Vector3(...m.to)]), new THREE.LineBasicMaterial({ color: 0xff66c4 }));
-  scene.add(line);
-  setTimeout(() => { scene.remove(line); line.geometry.dispose(); line.material.dispose(); }, 180);
-}
-// объёмная военная форма поверх модели игрока
-const camo = new Map();
-function camoMat(a, b, c) {
-  if (!camo.has(a)) {
-    const cv = document.createElement('canvas'); cv.width = cv.height = 16;
-    const g = cv.getContext('2d');
-    for (let x = 0; x < 16; x += 2) for (let y = 0; y < 16; y += 2) { g.fillStyle = [a, a, b, c][(x * 7 + y * 13 + x * y) % 4]; g.fillRect(x, y, 2 + (x % 4), 2); }
-    const t = new THREE.CanvasTexture(cv); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
-    camo.set(a, new THREE.MeshLambertMaterial({ map: t }));
-  }
-  return camo.get(a);
-}
-function militaryGear(av, armor) {
-  for (const m of av.gear || []) { m.parent?.remove(m); m.geometry.dispose(); }
-  av.gear = [];
-  const has = (id) => armor.some((a) => (a?.id ?? a) === id);
-  const green = camoMat('#55612f', '#3a4222', '#7a7344'), dark = camoMat('#23261c', '#16180f', '#33362a');
-  // размеры частей берутся от самой модели
-  const add = (part, sx, sy, sz, px, py, pz, mat) => {
-    part.geometry.computeBoundingBox();
-    const box = part.geometry.boundingBox, s = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
-    const m = new THREE.Mesh(new THREE.BoxGeometry(s.x * sx, s.y * sy, s.z * sz), mat);
-    m.position.set(c.x + s.x * px, c.y + s.y * py, c.z + s.z * pz); part.add(m); av.gear.push(m);
-  };
-  if (has(262)) { add(av.head, 1.18, 0.45, 1.18, 0, 0.36, 0, green); add(av.head, 1.28, 0.08, 1.28, 0, 0.16, 0, dark); }
-  if (has(263)) {
-    add(av.body, 1.14, 0.82, 1.35, 0, 0.08, 0, green);
-    for (const x of [-0.3, 0, 0.3]) add(av.body, 0.24, 0.24, 0.3, x, -0.18, -0.78, dark);
-    add(av.body, 0.7, 0.65, 0.55, 0, 0.1, 0.9, dark); // рюкзак на спине
-    for (const arm of [av.armL, av.armR]) add(arm, 1.3, 0.32, 1.3, 0, 0.36, 0, green);
-  }
-  for (const leg of [av.legL, av.legR]) {
-    if (has(264)) { add(leg, 1.12, 0.7, 1.12, 0, 0.14, 0, green); add(leg, 0.85, 0.16, 0.35, 0, 0, -0.62, dark); }
-    if (has(265)) add(leg, 1.2, 0.3, 1.45, 0, -0.36, -0.1, dark);
-  }
+  if (!!mine !== !!ride) toast(mine ? (mine.passenger ? 'Вы пассажир' : 'Вы за рулём') : 'Вы вышли из машины');
+  ride = mine; driving = !!mine && !mine.passenger;
+  carControls(mine, near);
 }
 function homes(m) {
   market('Дома', []);
@@ -1807,7 +1803,6 @@ function handle(m, nick) {
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
     case 'zap': zap(m); break;
-    case 'drive': driving = m.on; toast(m.on ? 'Вы за рулём. Нажмите ■ с ключом, чтобы выйти' : 'Вы вышли из машины'); break;
     case 'cars': drawCars(m.list); break;
     case 'speed': fastUntil = Date.now() + m.sec * 1000; break;
     case 'hidden': for (const [id, q] of remotes) q.av.head.parent.visible = !m.ids.includes(id); break;
