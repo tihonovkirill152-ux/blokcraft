@@ -1486,6 +1486,57 @@ setInterval(() => {
   broadcast({ t: 'drops', list: drops.map((d) => [d.id, d.dim, d.x, d.y, d.z, d.stack.id]) });
 }, 250);
 
+// вёдра и инструменты строителя
+function setMany(dim, list) { for (let i = 0; i < list.length; i += 2000) broadcast({ t: 'blocks', dim, list: list.slice(i, i + 2000) }, null, dim); }
+function bucket(ws, c, parts, reply) {
+  const [x, y, z] = parts.slice(1).map(Number), inv = c.rec.inventory, sel = c.rec.sel | 0, item = inv.hotbar[sel], w = W(c.dim);
+  if (![x, y, z].every(Number.isInteger) || Math.hypot(x - c.pos.x, y - c.pos.y, z - c.pos.z) > 8) return;
+  const swap = (id) => { if (c.rec.creative) return; if (item.n > 1) { item.n--; addInv(c.rec, id, 1); } else inv.hotbar[sel] = { id, n: 1 }; pushInv(ws, c.rec); scheduleSave(); };
+  if (item?.id === 285) { // зачерпнуть воду или лаву в нажатом месте или рядом
+    for (const [dx, dy, dz] of [[0, 0, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {
+      const id = w.getBlock(x + dx, y + dy, z + dz);
+      if ((id !== B.WATER && id !== B.LAVA) || protectedFrom(c.key, c.dim, x + dx, y + dy, z + dz)) continue;
+      w.setBlock(x + dx, y + dy, z + dz, B.AIR); setMany(c.dim, [{ x: x + dx, y: y + dy, z: z + dz, id: B.AIR }]);
+      return swap(id === B.WATER ? 286 : 287);
+    }
+    return reply('Здесь нет воды или лавы', 'error');
+  }
+  if (item?.id !== 286 && item?.id !== 287) return;
+  if (!worldContains(c.dim, x, z) || y < 1 || y >= HEIGHT || w.getBlock(x, y, z) !== B.AIR || protectedFrom(c.key, c.dim, x, y, z)) return reply('Сюда вылить нельзя', 'error');
+  const id = item.id === 286 ? B.WATER : B.LAVA;
+  w.setBlock(x, y, z, id); setMany(c.dim, [{ x, y, z, id }]); swap(285);
+}
+function builder(ws, c, cmd, parts, reply) {
+  if (!c.rec.owner && !(c.rec.admin && !c.rec.until?.admin)) return reply('Только владелец и админы', 'error');
+  const inv = c.rec.inventory;
+  if (cmd === '/id') return send(ws, { t: 'ids' });
+  if (cmd === '/wand') {
+    const list = [inv.hotbar, inv.slots].find((l) => l.some((v) => !v));
+    if (!list) return reply('Инвентарь полон', 'error');
+    list[list.findIndex((v) => !v)] = { id: 288, n: 1 }; pushInv(ws, c.rec); scheduleSave();
+    return reply('Топорик выдан: нажмите ■ по двум углам, затем //set 0 или //set #номер');
+  }
+  if (cmd === '/pos') {
+    if (inv.hotbar[c.rec.sel | 0]?.id !== 288) return;
+    const [x, y, z] = parts.slice(1).map(Number);
+    if (![x, y, z].every(Number.isInteger)) return;
+    const n = c.wandNext === 2 ? 2 : 1;
+    (c.wand ||= {})[n] = { dim: c.dim, x, y, z }; c.wandNext = n === 1 ? 2 : 1;
+    return reply(`Точка ${n}: ${x} ${y} ${z}`);
+  }
+  const a = c.wand?.[1], b = c.wand?.[2], id = Number(String(parts[1] ?? '').replace('#', ''));
+  if (!a || !b || a.dim !== b.dim) return reply('Сначала отметьте две точки топориком (//wand)', 'error');
+  if (parts[1] === undefined || !Number.isInteger(id) || !BLOCKS[id] || id === B.PORTAL || id === B.END_PORTAL) return reply('Нет такого блока. Номера показывает //ID', 'error');
+  const lo = (k) => Math.min(a[k], b[k]), hi = (k) => Math.max(a[k], b[k]);
+  if ((hi('x') - lo('x') + 1) * (hi('y') - lo('y') + 1) * (hi('z') - lo('z') + 1) > 32768) return reply('Слишком большая область (до 32768 блоков)', 'error');
+  const w = W(a.dim), list = [];
+  for (let x = lo('x'); x <= hi('x'); x++) for (let y = lo('y'); y <= hi('y'); y++) for (let z = lo('z'); z <= hi('z'); z++) {
+    if (y < 0 || y >= HEIGHT || !worldContains(a.dim, x, z) || w.getBlock(x, y, z) === id) continue;
+    w.setBlock(x, y, z, id); list.push({ x, y, z, id });
+  }
+  setMany(a.dim, list); reply(`Изменено блоков: ${list.length}`);
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1503,6 +1554,8 @@ function handleCommand(ws, c, text) {
     case 'dm': dm(ws, c, parts, reply); break;
     case 'drink': drink(ws, c, reply); break;
     case 'door': door(ws, c, parts, reply); break;
+    case 'bucket': bucket(ws, c, parts, reply); break;
+    case '/wand': case '/pos': case '/set': case '/id': builder(ws, c, cmd, parts, reply); break;
     case '/post1': case '/post2': case 'приват': case 'excited': territory(ws, c, cmd, parts, reply); break;
     case 'невидимость': c.rec.ghost = true; scheduleSave(); reply('Вы невидимы. Вернуться: /не невидимый'); break;
     case 'не': if (/^невидим/i.test(parts[1] || '')) { c.rec.ghost = false; delete c.fx?.inv; scheduleSave(); reply('Вы снова видимы'); } break;
@@ -1543,7 +1596,7 @@ function handleCommand(ws, c, text) {
       const list = ['— Команды —', '/help — этот список', '/настройки — помощник и скин', '/login пароль — вход владельца', '/list — кто в игре', '/spawn — на спавн', '/ray — в Рай и обратно',
         '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать', '/дубликат число — копии ключа', '/дверь ID — сломать свою дверь', '//post1 и //post2 — углы территории', '/приват — закрыть территорию', '/excited — настройки территории', '/невидимость — стать невидимым', '/не невидимый — стать видимым'];
       if (c.rec.admin) list.push('— Админ —', '/tp ник', '/coins ник сумма', '/creative ник on|off', '/fly ник on|off', '/op ник', '/deop ник', '/give ник предмет', '/heal ник', '/dim ник мир|ад|энд', '/ban ник', '/unban ник');
-      if (c.rec.owner) list.push('— Владелец —', '/kill ник', '/clear ник', '/promo create код награда', '/promo delete код', '/promo list', '/abuse часы или stop', '/бот взять');
+      if (c.rec.owner) list.push('— Владелец —', '/kill ник', '/clear ник', '/promo create код награда', '/promo delete код', '/promo list', '/abuse часы или stop', '/бот взять', '//wand — топорик', '//set 0 или #номер', '//ID — номера блоков');
       send(ws, { t: 'help', list });
       break;
     }
