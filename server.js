@@ -457,7 +457,7 @@ function attackPlayer(ws, c, w) {
   if (hit && enchanted(c, 244)) ignite(c.dim, Math.floor(nearest.pos.x), Math.floor(nearest.pos.y), Math.floor(nearest.pos.z), 0);
   const distance = nearest || prey ? nearestDistance : shotDistance;
   broadcast({
-    t: 'shot', boom, by: c.id, ammoText,
+    t: 'shot', boom, by: c.id, ammoText, melee: weapon.weapon !== 'ranged',
     from: origin,
     to: {
       x: origin.x + direction.x * distance,
@@ -1372,6 +1372,25 @@ setInterval(() => {
   broadcast({ t: 'cars', list: world2.cars.map((q) => [q.id, q.dim, q.x, q.y, q.z, q.ry, q.driver]) });
 }, 200);
 
+// Pro+: 1000 монет за игровой день (20 минут), помощник бьёт зомби рядом с хозяином
+function payPro(c) {
+  if ((c.rec.proUntil || 0) > Date.now()) return true;
+  if (c.rec.coins < 1000) { c.rec.pro = false; return false; }
+  c.rec.coins -= 1000; c.rec.proUntil = Date.now() + 1200000; pushState(c.key); scheduleSave();
+  return true;
+}
+setInterval(() => {
+  for (const [ws, c] of clients) {
+    if (!c.rec.bot || !c.rec.pro || c.rec.botOff) continue;
+    if (!payPro(c)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Pro+ отключена: не хватает монет' }); continue; }
+    if (c.dim !== 'overworld') continue;
+    const q = zombies.find((z) => Math.hypot(z.x - c.pos.x, z.y - c.pos.y, z.z - c.pos.z) < 10);
+    if (!q) continue;
+    broadcast({ t: 'zap', by: c.id, to: [q.x, q.y + 1, q.z] }, null, c.dim);
+    if ((q.hp -= 10) <= 0) { zombies = zombies.filter((z) => z !== q); c.rec.coins += 20; pushState(c.key); scheduleSave(); }
+  }
+}, 1000);
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1393,8 +1412,13 @@ function handleCommand(ws, c, text) {
     case 'дубликат': duplicate(ws, c, parts, reply); break;
     case 'настройки': case 'settings': {
       if (parts[1] === 'name' && c.rec.bot) c.rec.botName = parts.slice(2).join(' ').slice(0, 16) || 'Искорка', scheduleSave();
+      if (parts[1] === 'pro' && c.rec.bot) {
+        c.rec.pro = parts[2] === 'on';
+        if (c.rec.pro && !payPro(c)) reply('Для Pro+ нужно 1000 монет', 'error');
+        scheduleSave();
+      }
       if (parts[1] === 'bot' && c.rec.bot) { c.rec.botOff = parts[2] === 'off'; scheduleSave(); }
-      send(ws, { t: 'settings', name: c.rec.botName || 'Искорка', has: !!c.rec.bot, on: !c.rec.botOff, shared: !c.rec.bot && !!botBoss(c) });
+      send(ws, { t: 'settings', pro: !!c.rec.pro, name: c.rec.botName || 'Искорка', has: !!c.rec.bot, on: !c.rec.botOff, shared: !c.rec.bot && !!botBoss(c) });
       break;
     }
     case 'ban': case 'unban': case 'tp': case 'tpa': case 'tpaccept': social(ws, c, cmd, parts, reply); break;
