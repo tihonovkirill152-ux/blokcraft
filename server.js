@@ -1353,10 +1353,14 @@ function car(ws, c, parts, reply) {
     return saveLocks();
   }
   if (parts[1] === 'exit') return;
-  if (parts[1] === 'sit') {
-    const near = world2.cars.find((v) => v.dim === c.dim && (v.riders?.length || 0) < 3 && Math.hypot(v.x - c.pos.x, v.z - c.pos.z) < 5);
-    if (!near) return reply('Свободного места рядом нет', 'error');
-    (near.riders ||= []).push(c.id); return;
+  if (parts[1] === 'sit') { // первый с ключом — водитель, следующие без ключа — пассажиры
+    const around = world2.cars.filter((v) => v.dim === c.dim && Math.hypot(v.x - c.pos.x, v.z - c.pos.z) < 5);
+    const hasKey = (v) => [...inv.hotbar, ...inv.slots].some((k) => k?.id === 283 && k.lock === v.lock);
+    const own = around.find((v) => !v.driver && hasKey(v));
+    if (own) { own.riders = (own.riders || []).filter((i) => i !== c.id); own.driver = c.id; return; }
+    const ride = around.find((v) => v.driver && (v.riders?.length || 0) < 3);
+    if (ride) { (ride.riders ||= []).push(c.id); return; }
+    return reply(around.length ? 'Сначала должен сесть водитель с ключом (или мест нет)' : 'Подойдите к машине', 'error');
   }
   if (parts[1] === 'place') {
     if (item?.id !== 233) return;
