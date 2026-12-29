@@ -1026,6 +1026,17 @@ function drawCars(list) {
   ride = mine; driving = !!mine && !mine.passenger;
   carControls(mine, near);
 }
+function claimMenu(m) {
+  market(`Территория ${m.size}`, m.members.map((n) => [n, 'Удалить', `/excited del ${n}`]));
+  const box = $('market');
+  if (!m.members.length) box.lastChild.textContent = 'Друзей пока не добавлено';
+  const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; b.style.cssText = 'padding:9px 14px;margin:4px;font-size:15px'; box.appendChild(b); };
+  add(m.nopvp ? '⚔️ Драки запрещены (разрешить)' : '🕊 Драки разрешены (запретить)', () => send({ t: 'chat', text: '/excited pvp' }));
+  const nick = document.createElement('input'); nick.placeholder = 'Ник друга'; nick.style.cssText = 'padding:8px;margin:4px';
+  nick.onkeydown = (e) => e.stopPropagation(); box.appendChild(nick);
+  add('➕ Добавить', () => send({ t: 'chat', text: `/excited add ${nick.value.trim()}` }));
+  add('🗑 Снять приват', () => { if (confirm('Снять приват?')) { send({ t: 'chat', text: '/excited remove' }); closeUI(); } });
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -1802,6 +1813,7 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'claim': claimMenu(m); break;
     case 'zap': zap(m); break;
     case 'cars': drawCars(m.list); break;
     case 'speed': fastUntil = Date.now() + m.sec * 1000; break;
