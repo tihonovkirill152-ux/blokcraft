@@ -958,6 +958,7 @@ function settingsMenu(m) {
     name.onkeydown = (e) => e.stopPropagation(); box.appendChild(name);
     add('✏️ Переименовать помощника', () => send({ t: 'chat', text: `/настройки name ${name.value.trim()}` }));
   }
+  if (m.has) add(m.pro ? '⭐ Отключить Pro+' : '⭐ Подписка Pro+: атакует зомби, 1000 🪙 за игровой день', () => send({ t: 'chat', text: `/настройки pro ${m.pro ? 'off' : 'on'}` }));
   add('👕 Сменить скин', skinMenu);
 }
 let fastUntil = 0;
@@ -978,6 +979,20 @@ function drawCars(list) {
     g.position.set(x, y, z); g.rotation.y = ry;
   }
   for (const [id, g] of carMeshes) if (!alive.has(id)) { scene.remove(g); carMeshes.delete(id); }
+}
+function slash() {
+  swing = 1;
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;left:50%;top:50%;width:46vmin;height:46vmin;margin:-23vmin;border-radius:50%;border:6px solid transparent;border-top-color:#fff;border-right-color:#fffa;pointer-events:none;z-index:15';
+  document.body.appendChild(d);
+  d.animate([{ transform: 'rotate(-110deg) scale(0.7)', opacity: 1 }, { transform: 'rotate(80deg) scale(1.15)', opacity: 0 }], { duration: 260, easing: 'ease-out' }).onfinish = () => d.remove();
+}
+function zap(m) { // луч помощника
+  const from = botMeshes.get(m.by)?.position;
+  if (!from) return;
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from.clone(), new THREE.Vector3(...m.to)]), new THREE.LineBasicMaterial({ color: 0xff66c4 }));
+  scene.add(line);
+  setTimeout(() => { scene.remove(line); line.geometry.dispose(); line.material.dispose(); }, 180);
 }
 function homes(m) {
   market('Дома', []);
@@ -1009,6 +1024,7 @@ function updateNight() {
   scene.background = skyNow; scene.fog.color.copy(skyNow);
 }
 function showShot(m) {
+  if (m.melee) { if (m.by === myId) slash(); return; } // ближний бой: взмах, без пули
   const geometry = new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(m.from.x, m.from.y, m.from.z),
     new THREE.Vector3(m.to.x, m.to.y, m.to.z),
@@ -1743,6 +1759,7 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'zap': zap(m); break;
     case 'drive': driving = m.on; toast(m.on ? 'Вы за рулём. Нажмите ■ с ключом, чтобы выйти' : 'Вы вышли из машины'); break;
     case 'cars': drawCars(m.list); break;
     case 'speed': fastUntil = Date.now() + m.sec * 1000; break;
