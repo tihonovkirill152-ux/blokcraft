@@ -330,6 +330,7 @@ function hurt(c, raw, cause) {
   if (!c || c.rec.creative) return false;
   ensureInv(c.rec);
   if (countOf(c.rec.inventory, 229)) raw = Math.ceil(raw * 0.4); // военная броня
+  if (fx(c, 'def')) raw = Math.ceil(raw * 0.6);
   if (enchanted(c, 242)) raw = Math.ceil(raw * 0.7); // чары защиты
   if (c.rec.inventory.off?.id === 246) raw = Math.ceil(raw * 0.7); // щит
   const now = Date.now();
@@ -401,6 +402,7 @@ function attackPlayer(ws, c, w) {
   c.lastAttack = now;
   let ammoText = '';
   const power = enchanted(c, weapon.weapon === 'ranged' ? 241 : 240) ? 1.5 : 1;
+  const boost = power * (1 + 0.3 * fx(c, 'str'));
   if (weapon.weapon === 'ranged') {
     const [ammo, size, reload] = AMMO[item.id] || AMMO[I.PISTOL];
     const mag = c.rec.mag || (c.rec.mag = {});
@@ -440,18 +442,18 @@ function attackPlayer(ws, c, w) {
     const d = a.dim === c.dim ? rayBoxDistance(origin, direction, a, nearestDistance) : null;
     if (d != null && d < nearestDistance && hasLineOfSight(w, origin, direction, d)) { prey = a; nearest = null; nearestDistance = d; }
   }
-  if (prey && (prey.hp -= weapon.damage * power) <= 0) {
+  if (prey && (prey.hp -= weapon.damage * boost) <= 0) {
     animals.splice(animals.indexOf(prey), 1);
     c.rec.coins += 5; scheduleSave(); pushState(c.key);
   }
   const boom = item.id === 225;
-  if (!boom && !nearest) shootZombie(c, origin, direction, shotDistance, weapon.damage * power);
+  if (!boom && !nearest) shootZombie(c, origin, direction, shotDistance, weapon.damage * boost);
   if (boom) explode(w, c, {
     x: origin.x + direction.x * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
     y: origin.y + direction.y * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
     z: origin.z + direction.z * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
   });
-  const hit = !!(nearest && !boom && hurt(nearest, Math.ceil(weapon.damage * power), `от игрока ${c.rec.nick}`));
+  const hit = !!(nearest && !boom && hurt(nearest, Math.ceil(weapon.damage * boost), `от игрока ${c.rec.nick}`));
   if (hit && enchanted(c, 244)) ignite(c.dim, Math.floor(nearest.pos.x), Math.floor(nearest.pos.y), Math.floor(nearest.pos.z), 0);
   const distance = nearest || prey ? nearestDistance : shotDistance;
   broadcast({
@@ -1112,7 +1114,7 @@ function tickZombies() {
   const solid = (x, y, z) => BLOCKS[w.getBlock(Math.floor(x), Math.floor(y), Math.floor(z))]?.solid;
   for (const q of zombies) {
     let best = null, dist = 30;
-    for (const c of near) { const d = Math.hypot(c.pos.x - q.x, c.pos.z - q.z); if (d < dist) { best = c; dist = d; } }
+    for (const c of near) { if (fx(c, 'inv')) continue; const d = Math.hypot(c.pos.x - q.x, c.pos.z - q.z); if (d < dist) { best = c; dist = d; } }
     if (!best) continue;
     q.ry = Math.atan2(q.x - best.pos.x, q.z - best.pos.z);
     if (dist < 1.3 && Math.abs(best.pos.y - q.y) < 2) {
@@ -1273,6 +1275,7 @@ function bot(ws, c, cmd, parts, reply) {
   if (!q) return have();
   if (Date.now() - (c.botAt || 0) < 5000) return reply('Подождите пару секунд');
   c.botAt = Date.now();
+  if (/^имя /i.test(q)) return reply('Имя меняется в /настройки');
   const norm = (t) => t.toLowerCase().replace(/ё/g, 'е');
   const id = GIVEABLE.find((i) => norm(itemName(i)) === norm(q));
   if (id !== undefined) {
@@ -1280,7 +1283,7 @@ function bot(ws, c, cmd, parts, reply) {
     addInv(c.rec, id, 1); pushInv(ws, c.rec); scheduleSave();
     return reply(`Искорка: держите, ${itemName(id)}`);
   }
-  askAI(q).then((a) => reply(`Искорка: ${a}`));
+  askAI(q).then((a) => reply(`${players[botBoss(c)]?.botName || 'Искорка'}: ${a}`));
 }
 setInterval(() => { // кто сейчас гуляет с помощником
   const ids = [...clients.values()].filter((c) => c.rec.bot && !c.rec.botOff).map((c) => c.id);
@@ -1292,6 +1295,82 @@ function dm(ws, c, parts, reply) {
   const msg = { t: 'dm', from: c.rec.nick, to: target[1].rec.nick, text };
   send(ws, msg); if (target[1] !== c) send(target[0], msg);
 }
+
+// зелья: id -> [эффект, уровень, секунды]
+const POTIONS = { 270: ['str', 1, 180], 271: ['str', 2, 180], 272: ['str', 3, 180], 273: ['str', 4, 180], 274: ['str', 5, 180], 275: ['inv', 1, 60], 276: ['inv', 1, 300], 277: ['inv', 1, 600], 278: ['spd', 1, 120], 279: ['spd', 1, 300], 280: ['spd', 1, 1200], 281: ['reg', 1, 120], 282: ['def', 1, 300] };
+const fx = (c, name) => (c.fx?.[name]?.end > Date.now() ? c.fx[name].lvl : 0);
+function drink(ws, c, reply) {
+  const item = c.rec.inventory.hotbar[c.rec.sel | 0], p = item && POTIONS[item.id];
+  if (!p) return;
+  const [name, lvl, sec] = p;
+  (c.fx ||= {})[name] = { lvl, end: Date.now() + sec * 1000 };
+  if (!c.rec.creative) takeFromInv(c.rec.inventory, item.id, 1);
+  pushInv(ws, c.rec); scheduleSave(); reply(`Выпито: ${itemName(item.id)}`);
+  if (name === 'spd') send(ws, { t: 'speed', sec });
+}
+setInterval(() => {
+  for (const c of clients.values()) if (fx(c, 'reg') && c.rec.health > 0 && c.rec.health < MAX_HEALTH) { c.rec.health++; pushState(c.key); }
+  broadcast({ t: 'hidden', ids: [...clients.values()].filter((c) => fx(c, 'inv')).map((c) => c.id) });
+}, 1000);
+
+// двери с замком и машины с ключами
+const locksFile = path.join(path.dirname(PLAYERS_FILE), 'locks.json');
+const world2 = { doors: {}, cars: [], ...(readJSON(locksFile, {}) || {}) };
+const saveLocks = () => { try { fs.writeFileSync(locksFile, JSON.stringify(world2)); } catch {} };
+const newId = () => 1000 + crypto.randomInt(999000);
+function door(ws, c, parts, reply) {
+  const act = parts[1], [x, y, z] = parts.slice(2).map(Number), w = W(c.dim), inv = c.rec.inventory, sel = c.rec.sel | 0, item = inv.hotbar[sel];
+  if (![x, y, z].every(Number.isInteger) || Math.hypot(x - c.pos.x, y - c.pos.y, z - c.pos.z) > 8) return;
+  const put = (yy, id) => { w.setBlock(x, yy, z, id); broadcast({ t: 'block', dim: c.dim, x, y: yy, z, id }, null, c.dim); };
+  if (act === 'place') {
+    if (item?.id !== B.DOOR || protectedFrom(c.key, c.dim, x, y, z) || y < 1 || y + 1 >= HEIGHT || w.getBlock(x, y, z) !== B.AIR || w.getBlock(x, y + 1, z) !== B.AIR) return reply('Здесь дверь не поставить', 'error');
+    put(y, B.DOOR); put(y + 1, B.DOOR); delete world2.doors[`${c.dim},${x},${y},${z}`];
+    if (!c.rec.creative) { takeFromInv(inv, B.DOOR, 1); pushInv(ws, c.rec); }
+    return saveLocks();
+  }
+  const isDoor = (yy) => [B.DOOR, B.DOOR_OPEN].includes(w.getBlock(x, yy, z));
+  if (!isDoor(y)) return;
+  const base = isDoor(y - 1) ? y - 1 : y, key = `${c.dim},${x},${base},${z}`;
+  if (item?.id !== 284) return reply('Нужен ключ от этой двери', 'error');
+  if (!world2.doors[key]) { item.lock ||= newId(); world2.doors[key] = item.lock; saveLocks(); pushInv(ws, c.rec); reply(`Замок привязан к ключу ID ${item.lock}`); }
+  if (item.lock !== world2.doors[key]) return reply('Ключ не подходит', 'error');
+  const next = w.getBlock(x, base, z) === B.DOOR ? B.DOOR_OPEN : B.DOOR;
+  put(base, next); put(base + 1, next);
+}
+function duplicate(ws, c, parts, reply) {
+  const inv = c.rec.inventory, item = inv.hotbar[c.rec.sel | 0], n = Number(parts[1]);
+  if (!item || (item.id !== 284 && item.id !== 283) || !item.lock) return reply('Возьмите в руку привязанный ключ', 'error');
+  if (!Number.isInteger(n) || n < 1 || n > 10) return reply('/дубликат от 1 до 10', 'error');
+  let made = 0;
+  for (const list of [inv.hotbar, inv.slots]) for (let i = 0; i < list.length && made < n; i++) if (!list[i]) { list[i] = { ...item }; made++; }
+  pushInv(ws, c.rec); scheduleSave(); reply(`Сделано ключей: ${made}. Отдайте их другу через /ayk`);
+}
+function car(ws, c, parts, reply) {
+  const inv = c.rec.inventory, sel = c.rec.sel | 0, item = inv.hotbar[sel];
+  const mine = world2.cars.find((q) => q.driver === c.id);
+  if (mine) { mine.driver = null; saveLocks(); return send(ws, { t: 'drive', on: false }); }
+  if (parts[1] === 'place') {
+    if (item?.id !== 233) return;
+    if (world2.cars.length >= 20) return reply('Слишком много машин', 'error');
+    const lock = newId();
+    world2.cars.push({ id: newId(), lock, dim: c.dim, x: c.pos.x - Math.sin(c.pos.ry) * 3, y: c.pos.y, z: c.pos.z - Math.cos(c.pos.ry) * 3, ry: c.pos.ry, driver: null });
+    inv.hotbar[sel] = { id: 283, n: 1, lock };
+    pushInv(ws, c.rec); scheduleSave(); saveLocks();
+    return reply(`Машина поставлена. Ключ ID ${lock} у вас в руке: подойдите и нажмите ■`);
+  }
+  if (item?.id !== 283) return;
+  const q = world2.cars.find((v) => v.lock === item.lock && v.dim === c.dim && !v.driver && Math.hypot(v.x - c.pos.x, v.z - c.pos.z) < 6);
+  if (!q) return reply('Подойдите к своей машине', 'error');
+  q.driver = c.id; send(ws, { t: 'drive', on: true });
+}
+setInterval(() => {
+  for (const q of world2.cars) {
+    if (!q.driver) continue;
+    const c = [...clients.values()].find((o) => o.id === q.driver);
+    if (!c || c.dim !== q.dim) q.driver = null; else Object.assign(q, { x: c.pos.x, y: c.pos.y, z: c.pos.z, ry: c.pos.ry });
+  }
+  broadcast({ t: 'cars', list: world2.cars.map((q) => [q.id, q.dim, q.x, q.y, q.z, q.ry, q.driver]) });
+}, 200);
 
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
@@ -1308,9 +1387,14 @@ function handleCommand(ws, c, text) {
     case 'bigtv': bigtv(ws, c, reply); break;
     case 'бот': case 'добавить': case 'удалить': bot(ws, c, cmd, parts, reply); break;
     case 'dm': dm(ws, c, parts, reply); break;
+    case 'drink': drink(ws, c, reply); break;
+    case 'door': door(ws, c, parts, reply); break;
+    case 'car': car(ws, c, parts, reply); break;
+    case 'дубликат': duplicate(ws, c, parts, reply); break;
     case 'настройки': case 'settings': {
+      if (parts[1] === 'name' && c.rec.bot) c.rec.botName = parts.slice(2).join(' ').slice(0, 16) || 'Искорка', scheduleSave();
       if (parts[1] === 'bot' && c.rec.bot) { c.rec.botOff = parts[2] === 'off'; scheduleSave(); }
-      send(ws, { t: 'settings', has: !!c.rec.bot, on: !c.rec.botOff, shared: !c.rec.bot && !!botBoss(c) });
+      send(ws, { t: 'settings', name: c.rec.botName || 'Искорка', has: !!c.rec.bot, on: !c.rec.botOff, shared: !c.rec.bot && !!botBoss(c) });
       break;
     }
     case 'ban': case 'unban': case 'tp': case 'tpa': case 'tpaccept': social(ws, c, cmd, parts, reply); break;
@@ -1334,7 +1418,7 @@ function handleCommand(ws, c, text) {
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь': {
       const list = ['— Команды —', '/help — этот список', '/настройки — помощник и скин', '/login пароль — вход владельца', '/list — кто в игре', '/spawn — на спавн', '/ray — в Рай и обратно',
-        '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать'];
+        '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать', '/дубликат число — копии ключа'];
       if (c.rec.admin) list.push('— Админ —', '/tp ник', '/coins ник сумма', '/creative ник on|off', '/fly ник on|off', '/op ник', '/deop ник', '/give ник предмет', '/heal ник', '/dim ник мир|ад|энд', '/ban ник', '/unban ник');
       if (c.rec.owner) list.push('— Владелец —', '/kill ник', '/clear ник', '/promo create код награда', '/promo delete код', '/promo list', '/abuse часы или stop', '/бот взять');
       send(ws, { t: 'help', list });
@@ -1462,6 +1546,10 @@ wss.on('connection', (ws) => {
         if (![x, y, z].every(isInt)) return;
         const id = w.getBlock(x, y, z);
         if ((id === B.CHEST || id === B.WARDROBE) && chests[`${c.dim}:${x},${y},${z}`]?.some(Boolean)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Сначала заберите вещи из сундука' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
+        if (id === B.DOOR || id === B.DOOR_OPEN) {
+          const lock = world2.doors[`${c.dim},${x},${y},${z}`] || world2.doors[`${c.dim},${x},${y - 1},${z}`];
+          if (lock && !c.rec.owner && ![...c.rec.inventory.hotbar, ...c.rec.inventory.slots].some((s) => s?.lock === lock)) return send(ws, { t: 'block', dim: c.dim, x, y, z, id });
+        }
         if (protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужой дом или спавн' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
