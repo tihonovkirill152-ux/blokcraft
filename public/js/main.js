@@ -994,6 +994,42 @@ function zap(m) { // луч помощника
   scene.add(line);
   setTimeout(() => { scene.remove(line); line.geometry.dispose(); line.material.dispose(); }, 180);
 }
+// объёмная военная форма поверх модели игрока
+const camo = new Map();
+function camoMat(a, b, c) {
+  if (!camo.has(a)) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 16;
+    const g = cv.getContext('2d');
+    for (let x = 0; x < 16; x += 2) for (let y = 0; y < 16; y += 2) { g.fillStyle = [a, a, b, c][(x * 7 + y * 13 + x * y) % 4]; g.fillRect(x, y, 2 + (x % 4), 2); }
+    const t = new THREE.CanvasTexture(cv); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+    camo.set(a, new THREE.MeshLambertMaterial({ map: t }));
+  }
+  return camo.get(a);
+}
+function militaryGear(av, armor) {
+  for (const m of av.gear || []) { m.parent?.remove(m); m.geometry.dispose(); }
+  av.gear = [];
+  const has = (id) => armor.some((a) => (a?.id ?? a) === id);
+  const green = camoMat('#55612f', '#3a4222', '#7a7344'), dark = camoMat('#23261c', '#16180f', '#33362a');
+  // размеры частей берутся от самой модели
+  const add = (part, sx, sy, sz, px, py, pz, mat) => {
+    part.geometry.computeBoundingBox();
+    const box = part.geometry.boundingBox, s = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const m = new THREE.Mesh(new THREE.BoxGeometry(s.x * sx, s.y * sy, s.z * sz), mat);
+    m.position.set(c.x + s.x * px, c.y + s.y * py, c.z + s.z * pz); part.add(m); av.gear.push(m);
+  };
+  if (has(262)) { add(av.head, 1.18, 0.45, 1.18, 0, 0.36, 0, green); add(av.head, 1.28, 0.08, 1.28, 0, 0.16, 0, dark); }
+  if (has(263)) {
+    add(av.body, 1.14, 0.82, 1.35, 0, 0.08, 0, green);
+    for (const x of [-0.3, 0, 0.3]) add(av.body, 0.24, 0.24, 0.3, x, -0.18, -0.78, dark);
+    add(av.body, 0.7, 0.65, 0.55, 0, 0.1, 0.9, dark); // рюкзак на спине
+    for (const arm of [av.armL, av.armR]) add(arm, 1.3, 0.32, 1.3, 0, 0.36, 0, green);
+  }
+  for (const leg of [av.legL, av.legR]) {
+    if (has(264)) { add(leg, 1.12, 0.7, 1.12, 0, 0.14, 0, green); add(leg, 0.85, 0.16, 0.35, 0, 0, -0.62, dark); }
+    if (has(265)) add(leg, 1.2, 0.3, 1.45, 0, -0.36, -0.1, dark);
+  }
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -1248,6 +1284,7 @@ function makeAvatar(info) {
   return av;
 }
 function applyAvatarArmor(av, armor) {
+  militaryGear(av, armor || []);
   if (!av) return;
   const [h, c, l, b] = armor || [0, 0, 0, 0];
   if (c && ITEMS[c]?.color != null) av.body.material.color?.setHex(ITEMS[c].color);
@@ -1308,6 +1345,7 @@ function durBar(st) {
   return `<span class="dur"><i style="width:${(p * 100).toFixed(0)}%;background:${col}"></i></span>`;
 }
 function fillSlot(el, st, opts = {}) {
+  if (st) el.dataset.item = itemName(st.id) + (st.lock ? ` · ID ${st.lock}` : ''); else delete el.dataset.item;
   el.innerHTML = '';
   el.className = 'slot' + (opts.sel ? ' sel' : '') + (!st ? ' empty' : '');
   if (opts.num) el.insertAdjacentHTML('beforeend', `<span class="num">${opts.num}</span>`);
@@ -1318,15 +1356,24 @@ function fillSlot(el, st, opts = {}) {
   el.insertAdjacentHTML('beforeend', durBar(st));
   el.title = itemName(st.id) + (st.dur != null && maxDur(st.id) ? ` (${st.dur}/${maxDur(st.id)})` : '');
 }
+// зажали предмет — над пальцем появляется его название (поверх любых окон)
+let nameTip = null, tipTimer = 0;
+const hideName = () => { clearTimeout(tipTimer); nameTip?.remove(); nameTip = null; };
+addEventListener('pointerdown', (e) => {
+  hideName();
+  const name = e.target.closest?.('[data-item]')?.dataset.item;
+  if (!name) return;
+  const x = e.clientX, y = e.clientY;
+  tipTimer = setTimeout(() => {
+    nameTip = document.createElement('div'); nameTip.textContent = name;
+    nameTip.style.cssText = `position:fixed;left:${Math.max(90, Math.min(innerWidth - 90, x))}px;top:${Math.max(8, y - 64)}px;transform:translateX(-50%);z-index:9999;background:#140a1e;color:#fff;border:2px solid #5a2ca0;border-radius:6px;padding:6px 12px;font-size:17px;white-space:nowrap;pointer-events:none`;
+    document.body.appendChild(nameTip);
+  }, 350);
+}, true);
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, hideName, true);
 function makeSlot(st, opts, onDown) {
   const d = document.createElement('div');
   fillSlot(d, st, opts);
-  if (st) { // задержите палец на предмете, чтобы увидеть название
-    let hold;
-    d.addEventListener('pointerdown', () => { hold = setTimeout(() => toast(itemName(st.id) + (st.lock ? ` · ID ${st.lock}` : '')), 350); });
-    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) d.addEventListener(ev, () => clearTimeout(hold));
-    addEventListener('pointerup', () => clearTimeout(hold), { once: true });
-  }
   const go = (e) => { e.preventDefault(); e.stopPropagation(); onDown(e); };
   d.addEventListener('pointerdown', go);
   d.addEventListener('contextmenu', (e) => e.preventDefault());
