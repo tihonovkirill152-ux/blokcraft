@@ -140,6 +140,9 @@ T[50] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 || x === 8
 T[51] = paint((x, y, r) => x < 2 || x > 13 || y < 2 || y > 13 ? rgb(35, 20, 50) : x > 4 && x < 11 && y > 4 && y < 11 ? (x === 7 || x === 8 ? rgb(120, 60, 160) : rgb(235, 225, 195)) : jitter(rgb(170, 35, 45), r, 12), 130);
 T[52] = paint((x, y, r) => y < 4 ? jitter(rgb(170, 35, 45), r, 12) : (x === 4 || x === 11) && y === 9 ? rgb(90, 230, 230) : jitter(rgb(35, 20, 50), r, 10), 131);
 
+T[53] = paint((x, y, r) => x === 12 && y > 6 && y < 10 ? rgb(240, 200, 60) : x === 0 || x === 15 || x % 5 === 0 ? rgb(90, 60, 30) : jitter(rgb(155, 110, 60), r, 10), 140);
+T[54] = paint((x, y, r) => x < 3 ? jitter(rgb(155, 110, 60), r, 10) : rgb(0, 0, 0, 0), 141);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
@@ -251,6 +254,20 @@ export function toolIcon(id) {
     if (id === 256) { dot(8, 7, 7, 7, [40, 140, 50]); dot(8, 6, 6, 5.5, [230, 60, 70]); for (let y = 0; y < 6; y++) for (let x = 0; x < 16; x++) ctx.clearRect(x, y, 1, 1); for (const x of [5, 8, 11]) px(ctx, x, 9, [20, 20, 20]); }
     if (id === 257) { dot(8, 5, 4, 4, [250, 170, 200]); for (let y = 9; y < 15; y++) for (let x = 5 + (y - 9) / 2; x < 11 - (y - 9) / 2; x++) px(ctx, Math.floor(x), y, [215, 160, 90]); }
   }
+  else if (id >= 262 && id <= 268) { const olive = [75, 90, 40], dark = [50, 58, 28];
+    const box = (x0, y0, x1, y1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) px(ctx, x, y, (x * 3 + y * 5) % 7 < 2 ? dark : olive); };
+    if (id === 262) { box(4, 4, 11, 7); box(3, 8, 4, 11); box(11, 8, 12, 11); }
+    if (id === 263) { box(3, 3, 5, 5); box(10, 3, 12, 5); box(3, 6, 12, 13); }
+    if (id === 264) { box(4, 2, 11, 5); box(4, 6, 6, 13); box(9, 6, 11, 13); }
+    if (id === 265) { box(3, 7, 6, 13); box(9, 7, 12, 13); }
+    if (id >= 266) { const top = id === 268 ? 4 : 2; for (let i = 0; i < 8; i++) px(ctx, id === 268 ? 11 - Math.floor(i * i / 12) : 8 + (7 - i) / 2 | 0, top + i, [220, 228, 236]);
+      for (let y = 10; y < 15; y++) px(ctx, id === 268 ? 7 : 8, y, id === 267 ? [70, 90, 200] : [40, 30, 25]); if (id === 267) for (let y = 9; y < 15; y++) px(ctx, 10, y, [70, 90, 200]); } }
+  else if (id >= 270 && id <= 282) { const col = id < 275 ? [220, 50, 50] : id < 278 ? [200, 200, 230] : id < 281 ? [80, 200, 255] : id === 281 ? [255, 110, 180] : [240, 190, 50];
+    for (let y = 6; y < 15; y++) for (let x = 4; x < 12; x++) if (!((y === 6 || y === 14) && (x === 4 || x === 11))) px(ctx, x, y, y > 8 ? col : [215, 235, 245]);
+    for (let y = 3; y < 6; y++) for (let x = 6; x < 10; x++) px(ctx, x, y, y === 3 ? [130, 90, 50] : [215, 235, 245]); }
+  else if (id === 283 || id === 284) { const col = id === 283 ? [200, 205, 215] : [240, 200, 60];
+    for (let y = 2; y < 7; y++) for (let x = 2; x < 7; x++) if (x === 2 || x === 6 || y === 2 || y === 6) px(ctx, x, y, col);
+    for (let i = 6; i < 14; i++) { px(ctx, i, i, col); px(ctx, i + 1, i, col); } px(ctx, 11, 13, col); px(ctx, 13, 15, col); px(ctx, 10, 12, col); }
   else if (id === 230) { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) px(ctx, x, y, [45, 45, 52]); px(ctx, 7, 3, [230, 50, 50]); for (const y of [6, 8, 10, 12]) for (const x of [6, 9]) px(ctx, x, y, [200, 200, 205]); }
   else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }

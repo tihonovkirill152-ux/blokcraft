@@ -271,6 +271,7 @@ function physics(dt) {
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
   if (P.inWater && !P.flying) speed *= 0.55;
   else if (driving && !P.flying) speed *= 2.8; // машина
+  if (Date.now() < fastUntil) speed *= 1.5; // зелье скорости
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
   let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
@@ -952,7 +953,31 @@ function settingsMenu(m) {
   box.lastChild.textContent = m.has ? `Искорка сейчас ${m.on ? 'включена' : 'выключена'}` : m.shared ? 'Вам дали доступ к чужой Искорке. Включает и выключает её хозяин.' : 'Искорки у вас пока нет';
   const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; b.style.cssText = 'display:block;padding:10px 16px;margin:6px 0;font-size:16px'; box.appendChild(b); };
   if (m.has) add(m.on ? '⏹ Выключить помощника' : '▶️ Включить помощника', () => send({ t: 'chat', text: `/настройки bot ${m.on ? 'off' : 'on'}` }));
+  if (m.has) {
+    const name = document.createElement('input'); name.value = m.name; name.maxLength = 16; name.style.cssText = 'padding:8px;width:180px';
+    name.onkeydown = (e) => e.stopPropagation(); box.appendChild(name);
+    add('✏️ Переименовать помощника', () => send({ t: 'chat', text: `/настройки name ${name.value.trim()}` }));
+  }
   add('👕 Сменить скин', skinMenu);
+}
+let fastUntil = 0;
+const carMeshes = new Map();
+function drawCars(list) {
+  const alive = new Set();
+  for (const [id, dim, x, y, z, ry, driver] of list) {
+    alive.add(id);
+    let g = carMeshes.get(id);
+    if (!g) {
+      g = new THREE.Group();
+      for (const [w, h, d, color, px, py, pz] of [[1.5, 0.45, 2.6, 0xd62828, 0, 0.55, 0], [1.3, 0.45, 1.2, 0x9ad4f5, 0, 1, 0.2], ...[[-0.75, -0.85], [0.75, -0.85], [-0.75, 0.85], [0.75, 0.85]].map(([a, b]) => [0.25, 0.55, 0.55, 0x151515, a, 0.28, b])]) {
+        const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); part.position.set(px, py, pz); g.add(part);
+      }
+      scene.add(g); carMeshes.set(id, g);
+    }
+    g.visible = dim === currentDim && driver !== myId; // свою изнутри не рисуем, чтобы не закрывала обзор
+    g.position.set(x, y, z); g.rotation.y = ry;
+  }
+  for (const [id, g] of carMeshes) if (!alive.has(id)) { scene.remove(g); carMeshes.delete(id); }
 }
 function homes(m) {
   market('Дома', []);
@@ -1079,9 +1104,12 @@ function doPlace(t) {
   const held = heldId();
   const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
+  if (held >= 270 && held <= 282) { send({ t: 'chat', text: '/drink' }); placeCooldown = 0.9; return; }
   if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
-  if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
+  if (held === 233 || held === 283) { send({ t: 'chat', text: held === 233 ? '/car place' : '/car use' }); placeCooldown = 0.8; return; }
+  if (t.id === B.DOOR || t.id === B.DOOR_OPEN) { send({ t: 'chat', text: `/door use ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (held === B.DOOR) { send({ t: 'chat', text: `/door place ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
   if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
@@ -1277,6 +1305,12 @@ function fillSlot(el, st, opts = {}) {
 function makeSlot(st, opts, onDown) {
   const d = document.createElement('div');
   fillSlot(d, st, opts);
+  if (st) { // задержите палец на предмете, чтобы увидеть название
+    let hold;
+    d.addEventListener('pointerdown', () => { hold = setTimeout(() => toast(itemName(st.id) + (st.lock ? ` · ID ${st.lock}` : '')), 350); });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) d.addEventListener(ev, () => clearTimeout(hold));
+    addEventListener('pointerup', () => clearTimeout(hold), { once: true });
+  }
   const go = (e) => { e.preventDefault(); e.stopPropagation(); onDown(e); };
   d.addEventListener('pointerdown', go);
   d.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1709,6 +1743,10 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'drive': driving = m.on; toast(m.on ? 'Вы за рулём. Нажмите ■ с ключом, чтобы выйти' : 'Вы вышли из машины'); break;
+    case 'cars': drawCars(m.list); break;
+    case 'speed': fastUntil = Date.now() + m.sec * 1000; break;
+    case 'hidden': for (const [id, q] of remotes) q.av.head.parent.visible = !m.ids.includes(id); break;
     case 'help': market('Все команды', []); $('market').lastChild.textContent = m.list.join('\n'); $('market').lastChild.style.cssText = 'white-space:pre-wrap;line-height:1.6'; break;
     case 'settings': settingsMenu(m); break;
     case 'bots': botIds = m.ids; break;
