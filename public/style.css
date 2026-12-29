@@ -173,3 +173,7 @@ h3.invh { margin: 12px 0 6px; font-size: 16px; text-align: left; }
   #creativeList { max-height: 90px; grid-template-columns: repeat(auto-fill, 28px); }
   #invTop { gap: 8px; margin-bottom: 4px; }
 }
+
+/* список креатива: крупнее и листается пальцем по самим предметам */
+#creativeList { max-height: 45vh !important; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+#creativeList .slot { touch-action: pan-y !important; }
