@@ -286,6 +286,7 @@ export function migrateInv(raw) {
     inv.craft = (raw.craft || Array(4).fill(null)).slice(0, 4).concat(Array(4).fill(null)).slice(0, 4);
     inv.work = (raw.work || Array(9).fill(null)).slice(0, 9).concat(Array(9).fill(null)).slice(0, 9);
     inv.off = raw.off || null; // левая рука
+    inv.s1 = raw.s1 || null; inv.s2 = raw.s2 || null;
     return inv;
   }
   const inv = emptyInv();
@@ -394,15 +395,26 @@ export function shiftMove(inv, where, index) {
 
 export function clickSlot(inv, cursor, where, index, button = 0, shift = false) {
   if (where === 'trash') return { cursor: null }; // выбросить то, что взято
-  if (where === 'split') { // половину взятой стопки убрать в свободную ячейку
-    if (!cursor || cursor.n < 2) return { cursor };
-    const half = Math.floor(cursor.n / 2);
-    for (const list of [inv.slots, inv.hotbar]) {
-      const i = list.findIndex((s) => !s);
-      if (i >= 0) { list[i] = { ...cursor, n: half }; return { cursor: { ...cursor, n: cursor.n - half } }; }
+  if (where === 'split') { // ячейка-разделитель: стопка делится на две ячейки
+    if (cursor && cursor.n > 1) {
+      // прошлые половинки сначала возвращаются в инвентарь
+      for (const k of ['s1', 's2']) {
+        if (!inv[k]) continue;
+        const list = [inv.slots, inv.hotbar].find((l) => l.some((v) => !v));
+        if (!list) return { cursor };
+        list[list.findIndex((v) => !v)] = inv[k]; inv[k] = null;
+      }
+      inv.s1 = { ...cursor, n: Math.ceil(cursor.n / 2) }; inv.s2 = { ...cursor, n: Math.floor(cursor.n / 2) };
+      return { cursor: null };
     }
-    return { cursor };
+    if (cursor) return { cursor };
+    const got = inv.s1 || null; inv.s1 = null; return { cursor: got };
   }
+  if (where === 'split2') {
+    if (cursor) return { cursor };
+    const got = inv.s2 || null; inv.s2 = null; return { cursor: got };
+  }
+  if (where === 'drop') return { cursor: null, dropped: cursor }; // выкинуть на землю
   if (where === 'off') { // в левую руку кладут только щит или тотем
     if (cursor && cursor.id !== 246 && cursor.id !== 247) return { cursor };
     const old = inv.off || null;

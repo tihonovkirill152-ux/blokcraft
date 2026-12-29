@@ -1037,6 +1037,32 @@ function claimMenu(m) {
   add('➕ Добавить', () => send({ t: 'chat', text: `/excited add ${nick.value.trim()}` }));
   add('🗑 Снять приват', () => { if (confirm('Снять приват?')) { send({ t: 'chat', text: '/excited remove' }); closeUI(); } });
 }
+// нажали мимо окна инвентаря с предметом в руке — он вылетает на землю
+addEventListener('pointerdown', (e) => {
+  const panel = $('invTitle')?.parentElement;
+  if (!cursor || !panel || !panel.offsetParent && !panel.getClientRects().length) return;
+  const b = panel.getBoundingClientRect();
+  if (e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) return;
+  e.preventDefault(); e.stopPropagation();
+  slotAction('drop', 0, {});
+}, true);
+const dropMeshes = new Map();
+function drawDrops(list) {
+  const alive = new Set();
+  for (const [id, dim, x, y, z, item] of list) {
+    alive.add(id);
+    let m = dropMeshes.get(id);
+    if (!m) {
+      const icon = iconFor(item), canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
+      const tex = new THREE.CanvasTexture(canvas); tex.magFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+      const paint = () => { canvas.getContext('2d').drawImage(icon, 0, 0, 64, 64); tex.needsUpdate = true; };
+      if (icon.tagName === 'IMG' && !icon.complete) icon.onload = paint; else paint();
+      m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); m.scale.set(0.5, 0.5, 1); scene.add(m); dropMeshes.set(id, m);
+    }
+    m.visible = dim === currentDim; m.position.set(x, y + 0.35 + Math.sin(performance.now() / 300 + id) * 0.07, z);
+  }
+  for (const [id, m] of dropMeshes) if (!alive.has(id)) { scene.remove(m); m.material.map.dispose(); m.material.dispose(); dropMeshes.delete(id); }
+}
 function homes(m) {
   market('Дома', []);
   const box = $('market');
@@ -1471,17 +1497,24 @@ function renderCreative() {
 }
 function renderInventory() {
   $('invTitle').textContent = workOpen ? 'Верстак' : (creative() ? 'Инвентарь — креатив' : 'Инвентарь');
-  for (const [label, where] of [['✂️ Разделить', 'split'], ['🗑 Выбросить', 'trash']]) {
-    const b = document.createElement('button');
-    b.textContent = label; b.style.cssText = 'margin-left:10px;padding:6px 10px;font-size:14px';
-    b.onclick = () => cursor ? slotAction(where, 0, {}) : toast('Сначала нажмите на предмет');
-    $('invTitle').appendChild(b);
-  }
   const armorPh = ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'];
   const ac = $('armorCol'); ac.innerHTML = '';
   for (let i = 0; i < 4; i++) ac.appendChild(makeSlot(bag.armor[i], { ph: armorPh[i] }, (e) => slotAction('armor', i, e)));
   ac.appendChild(makeSlot(bag.off, { ph: '🤚 Левая' }, (e) => slotAction('off', 0, e)));
   renderPreview();
+  if ($('skinBtn')) $('skinBtn').style.display = 'none'; // не закрывает вкладки
+  $('toolSlots')?.remove();
+  const tools = document.createElement('div'); tools.id = 'toolSlots';
+  const pv = $('playerPreview');
+  $('invEquip').style.position = 'relative';
+  tools.style.cssText = `position:absolute;left:${pv.offsetLeft}px;top:${pv.offsetTop + pv.offsetHeight + 6}px;display:grid;grid-template-columns:auto auto auto;gap:4px;align-items:center`;
+  const arrow = document.createElement('span'); arrow.textContent = '→'; arrow.style.cssText = 'font-size:22px;color:#333;text-align:center';
+  const label = (t) => { const e = document.createElement('span'); e.textContent = t; e.style.cssText = 'font-size:12px;color:#333'; return e; };
+  tools.append(
+    makeSlot(bag.s1, { ph: 'Разделитель' }, (e) => slotAction('split', 0, e)), arrow,
+    makeSlot(bag.s2, {}, (e) => slotAction('split2', 0, e)),
+    makeSlot(null, { ph: 'Удалить' }, (e) => slotAction('trash', 0, e)), label(' ✖ удалить'), label(''));
+  $('invEquip').appendChild(tools);
   $('craft2x2').classList.toggle('hidden', workOpen);
   $('workBox').classList.toggle('hidden', !workOpen);
   if (!workOpen) { bindGrid($('craftGrid'), bag.craft, 'craft'); renderResult($('craftResult'), false); }
@@ -1635,6 +1668,7 @@ function openUI(name) {
 function closeUI(relock = true) {
   const was = uiOpen; uiOpen = null;
   $('market')?.remove();
+  if ($('skinBtn')) $('skinBtn').style.display = '';
   if (was === 'inv') send({ t: 'invClose' });
   workOpen = false;
   $('chat').classList.remove('open'); $('chatInput').classList.add('hidden'); $('chatInput').value = ''; $('chatInput').blur();
@@ -1813,6 +1847,7 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'drops': drawDrops(m.list); break;
     case 'claim': claimMenu(m); break;
     case 'zap': zap(m); break;
     case 'cars': drawCars(m.list); break;
