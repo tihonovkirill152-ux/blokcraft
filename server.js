@@ -1495,7 +1495,7 @@ function bucket(ws, c, parts, reply) {
   if (item?.id === 285) { // зачерпнуть воду или лаву в нажатом месте или рядом
     for (const [dx, dy, dz] of [[0, 0, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {
       const id = w.getBlock(x + dx, y + dy, z + dz);
-      if ((id !== B.WATER && id !== B.LAVA) || protectedFrom(c.key, c.dim, x + dx, y + dy, z + dz)) continue;
+      if ((id !== B.WATER && id !== B.LAVA) || flows.has(`${c.dim},${x + dx},${y + dy},${z + dz}`) || protectedFrom(c.key, c.dim, x + dx, y + dy, z + dz)) continue;
       w.setBlock(x + dx, y + dy, z + dz, B.AIR); setMany(c.dim, [{ x: x + dx, y: y + dy, z: z + dz, id: B.AIR }]);
       return swap(id === B.WATER ? 286 : 287);
     }
@@ -1504,7 +1504,7 @@ function bucket(ws, c, parts, reply) {
   if (item?.id !== 286 && item?.id !== 287) return;
   if (!worldContains(c.dim, x, z) || y < 1 || y >= HEIGHT || w.getBlock(x, y, z) !== B.AIR || protectedFrom(c.key, c.dim, x, y, z)) return reply('Сюда вылить нельзя', 'error');
   const id = item.id === 286 ? B.WATER : B.LAVA;
-  w.setBlock(x, y, z, id); setMany(c.dim, [{ x, y, z, id }]); swap(285);
+  putFluid(c.dim, x, y, z, id); swap(285);
 }
 function builder(ws, c, cmd, parts, reply) {
   if (!c.rec.owner && !(c.rec.admin && !c.rec.until?.admin)) return reply('Только владелец и админы', 'error');
@@ -1537,6 +1537,71 @@ function builder(ws, c, cmd, parts, reply) {
   setMany(a.dim, list); reply(`Изменено блоков: ${list.length}`);
 }
 
+// течение жидкостей. В flows только «текущие» клетки (уровень 1..7); всё остальное — источники
+const flowsFile = path.join(path.dirname(PLAYERS_FILE), 'flows.json');
+const flows = new Map(readJSON(flowsFile, []) || []);
+let active = new Set(), flowTick = 0, flowsDirty = false;
+const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+const isFluid = (id) => id === B.WATER || id === B.LAVA;
+function touch(dim, x, y, z) {
+  const w = W(dim), cells = [[0, 0, 0], [0, 1, 0], [0, -1, 0], ...SIDES];
+  for (const [dx, dy, dz] of cells) if (active.size < 4000 && isFluid(w.getBlock(x + dx, y + dy, z + dz))) active.add(`${dim},${x + dx},${y + dy},${z + dz}`);
+}
+function watchFluids() {
+  for (const dim of Object.keys(worlds)) {
+    const w = W(dim), original = w.setBlock;
+    w.setBlock = (x, y, z, id) => { if (!isFluid(id)) flowsDirty = flows.delete(`${dim},${x},${y},${z}`) || flowsDirty; original(x, y, z, id); touch(dim, x, y, z); };
+  }
+}
+function putFluid(dim, x, y, z, id, level = 0) {
+  const key = `${dim},${x},${y},${z}`;
+  if (level) flows.set(key, level); else flows.delete(key);
+  flowsDirty = true;
+  W(dim).setBlock(x, y, z, id);
+  broadcast({ t: 'block', dim, x, y, z, id }, null, dim);
+}
+function stepFluid(key) {
+  const [dim, sx, sy, sz] = key.split(','), x = +sx, y = +sy, z = +sz, w = W(dim), id = w.getBlock(x, y, z);
+  if (!isFluid(id)) return;
+  if (id === B.LAVA && flowTick % 3) return active.add(key); // лава течёт медленнее
+  const max = id === B.WATER ? 7 : 3, other = id === B.WATER ? B.LAVA : B.WATER;
+  const at = (dx, dy, dz) => w.getBlock(x + dx, y + dy, z + dz);
+  let level = flows.get(key) || 0;
+  if (level) { // текущая клетка живёт, пока её что-то питает
+    let next = at(0, 1, 0) === id ? 1 : 99;
+    for (const [dx, , dz] of SIDES) if (next > 1 && at(dx, 0, dz) === id) next = Math.min(next, (flows.get(`${dim},${x + dx},${y},${z + dz}`) || 0) + 1);
+    if (next > max) return putFluid(dim, x, y, z, B.AIR);
+    if (next !== level) { level = next; flows.set(key, level); touch(dim, x, y, z); }
+  }
+  if (id === B.LAVA && [...SIDES, [0, 1, 0], [0, -1, 0]].some(([dx, dy, dz]) => at(dx, dy, dz) === B.WATER))
+    return putFluid(dim, x, y, z, level ? B.COBBLE : B.OBSIDIAN);
+  const free = (tx, ty, tz) => ty > 0 && worldContains(dim, tx, tz) && w.getBlock(tx, ty, tz) === B.AIR && claimAt(dim, tx, tz) === claimAt(dim, x, z) && !(dim === 'overworld' && inBox(SPAWN, tx, ty, tz));
+  const meets = (tx, ty, tz) => [...SIDES, [0, -1, 0]].some(([dx, dy, dz]) => w.getBlock(tx + dx, ty + dy, tz + dz) === other);
+  const flow = (tx, ty, tz, lv) => putFluid(dim, tx, ty, tz, id === B.LAVA && meets(tx, ty, tz) ? B.COBBLE : id, id === B.LAVA && meets(tx, ty, tz) ? 0 : lv);
+  if (free(x, y - 1, z)) { flow(x, y - 1, z, 1); if (level) return; }
+  if (level && at(0, -1, 0) === id) return;
+  if (level < max) for (const [dx, , dz] of SIDES) if (free(x + dx, y, z + dz)) flow(x + dx, y, z + dz, level + 1);
+}
+function tickFluids() {
+  flowTick++;
+  const now = [...active].slice(0, 300);
+  for (const key of now) active.delete(key);
+  for (const key of now) stepFluid(key);
+  if (flowsDirty && flowTick % 20 === 0) { flowsDirty = false; try { fs.writeFileSync(flowsFile, JSON.stringify([...flows])); } catch {} }
+}
+// готовый генератор булыжника: вода слева, яма под вторую клетку, лава справа
+function generator(c, reply) {
+  if (!c.rec.admin && !c.rec.owner) return reply('Команда для админов. Соберите сами: вода, яма, пустая клетка, лава', 'error');
+  const w = W(c.dim), x0 = Math.floor(c.pos.x) - 2, y = Math.floor(c.pos.y) - 1, z0 = Math.floor(c.pos.z) - 3;
+  if (y < 3 || (c.dim === 'overworld' && inBox(SPAWN, x0, y, z0)) || protectedFrom(c.key, c.dim, x0, y, z0) || protectedFrom(c.key, c.dim, x0 + 3, y, z0)) return reply('Здесь строить нельзя', 'error');
+  const put = (x, yy, z, id) => { w.setBlock(x, yy, z, id); broadcast({ t: 'block', dim: c.dim, x, y: yy, z, id }, null, c.dim); };
+  for (let x = x0 - 1; x <= x0 + 4; x++) for (let z = z0 - 1; z <= z0 + 2; z++) { for (let yy = y - 2; yy <= y; yy++) put(x, yy, z, B.STONE); put(x, y + 1, z, B.AIR); }
+  for (let x = x0; x < x0 + 4; x++) put(x, y, z0, B.AIR);
+  put(x0 + 1, y - 1, z0, B.AIR); put(x0 + 2, y, z0 + 1, B.AIR);
+  putFluid(c.dim, x0, y, z0, B.WATER); putFluid(c.dim, x0 + 3, y, z0, B.LAVA);
+  reply('Генератор готов: копайте булыжник, стоя в ямке перед ним');
+}
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1554,6 +1619,7 @@ function handleCommand(ws, c, text) {
     case 'dm': dm(ws, c, parts, reply); break;
     case 'drink': drink(ws, c, reply); break;
     case 'door': door(ws, c, parts, reply); break;
+    case 'генератор': generator(c, reply); break;
     case 'bucket': bucket(ws, c, parts, reply); break;
     case '/wand': case '/pos': case '/set': case '/id': builder(ws, c, cmd, parts, reply); break;
     case '/post1': case '/post2': case 'приват': case 'excited': territory(ws, c, cmd, parts, reply); break;
@@ -1594,7 +1660,7 @@ function handleCommand(ws, c, text) {
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь': {
       const list = ['— Команды —', '/help — этот список', '/настройки — помощник и скин', '/login пароль — вход владельца', '/list — кто в игре', '/spawn — на спавн', '/ray — в Рай и обратно',
-        '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать', '/дубликат число — копии ключа', '/дверь ID — сломать свою дверь', '//post1 и //post2 — углы территории', '/приват — закрыть территорию', '/excited — настройки территории', '/невидимость — стать невидимым', '/не невидимый — стать видимым'];
+        '/buy — магазин', '/ayk — аукцион', '/promo код — промокод', '/play — большой телевизор и пульт', '/bigtv — большой экран', '/tpa ник — просьба телепорта', '/tpaccept — принять', '/box pack — рюкзак', '/phone — как получить телефон', '/бот вопрос или вещь — Искорка', '/добавить ник — дать Искорку другу', '/удалить ник — забрать', '/дубликат число — копии ключа', '/дверь ID — сломать свою дверь', '/генератор — генератор булыжника (админы)', '//post1 и //post2 — углы территории', '/приват — закрыть территорию', '/excited — настройки территории', '/невидимость — стать невидимым', '/не невидимый — стать видимым'];
       if (c.rec.admin) list.push('— Админ —', '/tp ник', '/coins ник сумма', '/creative ник on|off', '/fly ник on|off', '/op ник', '/deop ник', '/give ник предмет', '/heal ник', '/dim ник мир|ад|энд', '/ban ник', '/unban ник');
       if (c.rec.owner) list.push('— Владелец —', '/kill ник', '/clear ник', '/promo create код награда', '/promo delete код', '/promo list', '/abuse часы или stop', '/бот взять', '//wand — топорик', '//set 0 или #номер', '//ID — номера блоков');
       send(ws, { t: 'help', list });
@@ -1927,6 +1993,8 @@ setInterval(() => { // чары регенерации
   for (const c of clients.values()) if (c.rec.health > 0 && c.rec.health < MAX_HEALTH && enchanted(c, 245)) { c.rec.health = Math.min(MAX_HEALTH, c.rec.health + 1); pushState(c.key); }
 }, 3000);
 buildSpawn(); // после объявления сохранения
+watchFluids();
+setInterval(tickFluids, 350);
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Сервер запущен: http://localhost:${PORT}`);
   console.log(SERVER_PASSWORD ? 'Приватный сервер: вход по паролю (SERVER_PASSWORD)' : 'Открытый сервер: пароль для входа не нужен');
