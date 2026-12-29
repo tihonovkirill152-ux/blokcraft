@@ -117,6 +117,9 @@ for (const row of ARMOR_IDS) {
 }
 
 export const TOOLS = Object.keys(ITEMS).map(Number).filter((id) => ITEMS[id].tool);
+Object.assign(ITEMS, { 285: { name: 'Ведро' }, 286: { name: 'Ведро воды', unstack: true }, 287: { name: 'Ведро лавы', unstack: true }, 288: { name: 'Топорик выделения', unstack: true } });
+Object.assign(ITEMS, { 283: { name: 'Ключ от машины', unstack: true }, 284: { name: 'Ключ от двери', unstack: true } });
+Object.assign(ITEMS, { 262: { name: 'Военный шлем', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][0], armorSlot: 0, points: 3, dur: 500, color: '#4b5320', unstack: true }, 263: { name: 'Военный жилет', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][1], armorSlot: 1, points: 8, dur: 500, color: '#4b5320', unstack: true }, 264: { name: 'Военные штаны', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][2], armorSlot: 2, points: 6, dur: 500, color: '#4b5320', unstack: true }, 265: { name: 'Военные берцы', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][3], armorSlot: 3, points: 3, dur: 500, color: '#4b5320', unstack: true }, 266: { name: 'Нож', weapon: 'melee', damage: 12, range: 3.5, unstack: true }, 267: { name: 'Нож-бабочка', weapon: 'melee', damage: 16, range: 3.5, unstack: true }, 268: { name: 'Керамбит', weapon: 'melee', damage: 20, range: 3.5, unstack: true }, 270: { name: 'Зелье силы 1' }, 271: { name: 'Зелье силы 2' }, 272: { name: 'Зелье силы 3' }, 273: { name: 'Зелье силы 4' }, 274: { name: 'Зелье силы 5' }, 275: { name: 'Зелье невидимости 1:00' }, 276: { name: 'Зелье невидимости 5:00' }, 277: { name: 'Зелье невидимости 10:00' }, 278: { name: 'Зелье скорости 2:00' }, 279: { name: 'Зелье скорости 5:00' }, 280: { name: 'Зелье скорости 20:00' }, 281: { name: 'Зелье регенерации 2:00' }, 282: { name: 'Зелье защиты 5:00' }, });
 export const ARMORS = Object.keys(ITEMS).map(Number).filter((id) => ITEMS[id].armor);
 export const isTool = (id) => !!(ITEMS[id] && ITEMS[id].tool);
 export const isArmor = (id) => !!(ITEMS[id] && ITEMS[id].armor != null);
@@ -130,10 +133,15 @@ export function stack(id, n = 1, dur) {
   return st;
 }
 
-Object.assign(ITEMS, { [I.BULLET]: { name: 'Патроны пистолета' }, 226: { name: 'Патроны винтовки' }, 227: { name: 'Патроны AK-47' }, 228: { name: 'Ракета базуки' }, 229: { name: 'Военная броня' }, 230: { name: 'Пульт' }, 231: { name: 'Хлеб' }, 232: { name: 'Жареное мясо' }, 233: { name: 'Машина' }, 234: { name: 'Телефон' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' } });
+Object.assign(ITEMS, { [I.BULLET]: { name: 'Патроны пистолета' }, 226: { name: 'Патроны винтовки' }, 227: { name: 'Патроны AK-47' }, 228: { name: 'Ракета базуки' }, 229: { name: 'Военная броня' }, 230: { name: 'Пульт' }, 231: { name: 'Хлеб' }, 232: { name: 'Жареное мясо' }, 233: { name: 'Машина' }, 234: { name: 'Телефон' }, 235: { name: 'Samsung Galaxy 11' }, 236: { name: 'iPhone 18' }, 237: { name: 'Планшет' }, [I.EGG_PIG]: { name: 'Яйцо свиньи' }, [I.EGG_COW]: { name: 'Яйцо коровы' }, [I.EGG_SHEEP]: { name: 'Яйцо овцы' }, 250: { name: 'Яблоко' }, 251: { name: 'Бургер' }, 252: { name: 'Пицца' }, 253: { name: 'Торт' }, 254: { name: 'Морковь' }, 255: { name: 'Суп' }, 256: { name: 'Арбуз' }, 257: { name: 'Мороженое' }, 246: { name: 'Щит' }, 247: { name: 'Тотем бессмертия' }, 248: { name: 'Катана', weapon: 'melee', damage: 30, range: 4 }, 249: { name: 'Орбитальный удар' }, 240: { name: 'Книга: Острота' }, 241: { name: 'Книга: Сила' }, 242: { name: 'Книга: Защита' }, 243: { name: 'Книга: Эффективность' }, 244: { name: 'Книга: Воспламенение' }, 245: { name: 'Книга: Регенерация' } });
 
 export const GIVEABLE = [
-  I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
+  285, 286, 287,
+  284,
+  262, 263, 264, 265, 266, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282,
+  246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257,
+  240, 241, 242, 243, 244, 245,
+  I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
   I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD,
   I.STONE_PICK, I.STONE_AXE, I.STONE_SHOVEL, I.STONE_SWORD,
   I.IRON_PICK, I.IRON_AXE, I.IRON_SHOVEL, I.IRON_SWORD,
@@ -279,6 +287,8 @@ export function migrateInv(raw) {
     inv.armor = (raw.armor || [null, null, null, null]).slice(0, 4).concat([null, null, null, null]).slice(0, 4);
     inv.craft = (raw.craft || Array(4).fill(null)).slice(0, 4).concat(Array(4).fill(null)).slice(0, 4);
     inv.work = (raw.work || Array(9).fill(null)).slice(0, 9).concat(Array(9).fill(null)).slice(0, 9);
+    inv.off = raw.off || null; // левая рука
+    inv.s1 = raw.s1 || null; inv.s2 = raw.s2 || null;
     return inv;
   }
   const inv = emptyInv();
@@ -386,6 +396,33 @@ export function shiftMove(inv, where, index) {
 }
 
 export function clickSlot(inv, cursor, where, index, button = 0, shift = false) {
+  if (where === 'trash') return { cursor: null }; // выбросить то, что взято
+  if (where === 'split') { // ячейка-разделитель: стопка делится на две ячейки
+    if (cursor && cursor.n > 1) {
+      // прошлые половинки сначала возвращаются в инвентарь
+      for (const k of ['s1', 's2']) {
+        if (!inv[k]) continue;
+        const list = [inv.slots, inv.hotbar].find((l) => l.some((v) => !v));
+        if (!list) return { cursor };
+        list[list.findIndex((v) => !v)] = inv[k]; inv[k] = null;
+      }
+      inv.s1 = { ...cursor, n: Math.ceil(cursor.n / 2) }; inv.s2 = { ...cursor, n: Math.floor(cursor.n / 2) };
+      return { cursor: null };
+    }
+    if (cursor) return { cursor };
+    const got = inv.s1 || null; inv.s1 = null; return { cursor: got };
+  }
+  if (where === 'split2') {
+    if (cursor) return { cursor };
+    const got = inv.s2 || null; inv.s2 = null; return { cursor: got };
+  }
+  if (where === 'drop') return { cursor: null, dropped: cursor }; // выкинуть на землю
+  if (where === 'off') { // в левую руку кладут только щит или тотем
+    if (cursor && cursor.id !== 246 && cursor.id !== 247) return { cursor };
+    const old = inv.off || null;
+    inv.off = cursor || null;
+    return { cursor: old };
+  }
   if (where === 'result' || where === 'wresult') {
     return takeResult(inv, cursor, where === 'wresult', shift);
   }
@@ -473,6 +510,19 @@ function addShaped(id, name, pattern, out, table) { SHAPED.push({ id, name, patt
 addShaped('planks', 'Доски ×4', [[B.LOG]], { id: B.PLANKS, n: 4 }, false);
 addShaped('sticks', 'Палки ×4', [[B.PLANKS], [B.PLANKS]], { id: I.STICK, n: 4 }, false);
 addShaped('table', 'Верстак', [[B.PLANKS, B.PLANKS], [B.PLANKS, B.PLANKS]], { id: B.CRAFTING_TABLE, n: 1 }, false);
+addShaped('door', 'Дверь с замком', [[B.PLANKS, B.PLANKS], [B.PLANKS, I.IRON_INGOT], [B.PLANKS, B.PLANKS]], { id: B.DOOR, n: 1 }, true);
+addShaped('bucket', 'Ведро', [[I.IRON_INGOT, null, I.IRON_INGOT], [null, I.IRON_INGOT, null]], { id: 285, n: 1 }, true);
+addShaped('doorkey', 'Ключ от двери', [[I.IRON_INGOT, I.STICK]], { id: 284, n: 1 }, false);
+addShaped('mil0', 'Военный шлем', [[I.IRON_INGOT, I.IRON_INGOT, I.IRON_INGOT], [I.IRON_INGOT, null, B.LEAVES]], { id: 262, n: 1 }, true);
+addShaped('mil1', 'Военный жилет', [[I.IRON_INGOT, null, I.IRON_INGOT], [I.IRON_INGOT, B.LEAVES, I.IRON_INGOT], [I.IRON_INGOT, I.IRON_INGOT, I.IRON_INGOT]], { id: 263, n: 1 }, true);
+addShaped('mil2', 'Военные штаны', [[I.IRON_INGOT, B.LEAVES, I.IRON_INGOT], [I.IRON_INGOT, null, I.IRON_INGOT], [I.IRON_INGOT, null, I.IRON_INGOT]], { id: 264, n: 1 }, true);
+addShaped('mil3', 'Военные берцы', [[I.IRON_INGOT, null, I.IRON_INGOT], [B.LEAVES, null, B.LEAVES]], { id: 265, n: 1 }, true);
+addShaped('knife', 'Нож', [[I.IRON_INGOT], [I.STICK]], { id: 266, n: 1 }, true);
+addShaped('butterfly', 'Нож-бабочка', [[I.IRON_INGOT], [I.IRON_INGOT], [I.STICK]], { id: 267, n: 1 }, true);
+addShaped('karambit', 'Керамбит', [[I.IRON_INGOT, I.IRON_INGOT], [null, I.STICK]], { id: 268, n: 1 }, true);
+addShaped('str', 'Зелье силы 1', [[I.COAL], [B.GLASS]], { id: 270, n: 1 }, true);
+addShaped('invis', 'Зелье невидимости 1:00', [[I.DIAMOND], [B.GLASS]], { id: 275, n: 1 }, true);
+addShaped('speed', 'Зелье скорости 2:00', [[B.SAND], [B.GLASS]], { id: 278, n: 1 }, true);
 addShaped('bed', 'Кровать', [[B.WOOL, B.WOOL, B.WOOL], [B.PLANKS, B.PLANKS, B.PLANKS]], { id: B.BED, n: 1 }, true);
 addShaped('chest', 'Сундук', [[B.PLANKS, B.PLANKS, B.PLANKS], [B.PLANKS, null, B.PLANKS], [B.PLANKS, B.PLANKS, B.PLANKS]], { id: B.CHEST, n: 1 }, true);
 addShaped('furnace', 'Печка', [[B.COBBLE, B.COBBLE, B.COBBLE], [B.COBBLE, null, B.COBBLE], [B.COBBLE, B.COBBLE, B.COBBLE]], { id: B.FURNACE, n: 1 }, true);
@@ -581,6 +631,19 @@ export const RECIPES = [
   { id: 'planks', name: 'Доски ×4', in: { [B.LOG]: 1 }, out: { [B.PLANKS]: 4 }, table: false },
   { id: 'sticks', name: 'Палки ×4', in: { [B.PLANKS]: 2 }, out: { [I.STICK]: 4 }, table: false },
   { id: 'table', name: 'Верстак', in: { [B.PLANKS]: 4 }, out: { [B.CRAFTING_TABLE]: 1 }, table: false },
+  { id: 'door', name: 'Дверь с замком', in: { [B.PLANKS]: 5, [I.IRON_INGOT]: 1 }, out: { [B.DOOR]: 1 }, table: true },
+  { id: 'bucket', name: 'Ведро', in: { [I.IRON_INGOT]: 3 }, out: { 285: 1 }, table: true },
+  { id: 'doorkey', name: 'Ключ от двери', in: { [I.IRON_INGOT]: 1, [I.STICK]: 1 }, out: { 284: 1 }, table: false },
+  { id: 'mil0', name: 'Военный шлем', in: { [I.IRON_INGOT]: 4, [B.LEAVES]: 1 }, out: { [262]: 1 }, table: true },
+  { id: 'mil1', name: 'Военный жилет', in: { [I.IRON_INGOT]: 7, [B.LEAVES]: 1 }, out: { [263]: 1 }, table: true },
+  { id: 'mil2', name: 'Военные штаны', in: { [I.IRON_INGOT]: 6, [B.LEAVES]: 1 }, out: { [264]: 1 }, table: true },
+  { id: 'mil3', name: 'Военные берцы', in: { [I.IRON_INGOT]: 2, [B.LEAVES]: 2 }, out: { [265]: 1 }, table: true },
+  { id: 'knife', name: 'Нож', in: { [I.IRON_INGOT]: 1, [I.STICK]: 1 }, out: { [266]: 1 }, table: true },
+  { id: 'butterfly', name: 'Нож-бабочка', in: { [I.IRON_INGOT]: 2, [I.STICK]: 1 }, out: { [267]: 1 }, table: true },
+  { id: 'karambit', name: 'Керамбит', in: { [I.IRON_INGOT]: 2, [I.STICK]: 1 }, out: { [268]: 1 }, table: true },
+  { id: 'str', name: 'Зелье силы 1', in: { [I.COAL]: 1, [B.GLASS]: 1 }, out: { [270]: 1 }, table: true },
+  { id: 'invis', name: 'Зелье невидимости 1:00', in: { [I.DIAMOND]: 1, [B.GLASS]: 1 }, out: { [275]: 1 }, table: true },
+  { id: 'speed', name: 'Зелье скорости 2:00', in: { [B.SAND]: 1, [B.GLASS]: 1 }, out: { [278]: 1 }, table: true },
   { id: 'bed', name: 'Кровать', in: { [B.WOOL]: 3, [B.PLANKS]: 3 }, out: { [B.BED]: 1 }, table: true },
   { id: 'chest', name: 'Сундук', in: { [B.PLANKS]: 8 }, out: { [B.CHEST]: 1 }, table: true },
   { id: 'furnace', name: 'Печка', in: { [B.COBBLE]: 8 }, out: { [B.FURNACE]: 1 }, table: true },
@@ -631,9 +694,12 @@ export function returnCraftItems(inv) {
 
 export const CREATIVE_TABS = [
   { id: 'blocks', name: 'Блоки', ids: PLACEABLE },
-  { id: 'tools', name: 'Инструменты', ids: TOOLS },
-  { id: 'armor', name: 'Броня', ids: ARMORS },
-  { id: 'items', name: 'Предметы', ids: [I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
+  { id: 'tools', name: 'Инструменты', ids: [...TOOLS, 248, 249, 266, 267, 268, 284] },
+  { id: 'armor', name: 'Броня', ids: [...ARMORS, 229, 246, 247] },
+  { id: 'food', name: 'Еда', ids: [231, 232, 250, 251, 252, 253, 254, 255, 256, 257] },
+  { id: 'potions', name: 'Зелья', ids: [270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282] },
+  { id: 'ench', name: 'Чары', ids: [240, 241, 242, 243, 244, 245] },
+  { id: 'items', name: 'Предметы', ids: [285, 286, 287, I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
 ];
 
 export function registerModItems(definitions) {

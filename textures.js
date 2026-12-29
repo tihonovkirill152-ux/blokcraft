@@ -137,6 +137,12 @@ T[48] = paint((x, y, r) => y < 2 || (y > 7 && y < 10) || x === 2 || x === 3 || (
 T[49] = paint((x, y, r) => (x === 5 || x === 10) && (y === 5 || y === 10) ? rgb(250, 220, 90) : jitter(rgb(140, 60, 160), r, 14), 121);
 T[50] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 || x === 8 ? rgb(80, 52, 28) : (x === 6 || x === 10) && y > 6 && y < 10 ? rgb(215, 215, 220) : jitter(rgb(150, 105, 58), r, 10), 122);
 
+T[51] = paint((x, y, r) => x < 2 || x > 13 || y < 2 || y > 13 ? rgb(35, 20, 50) : x > 4 && x < 11 && y > 4 && y < 11 ? (x === 7 || x === 8 ? rgb(120, 60, 160) : rgb(235, 225, 195)) : jitter(rgb(170, 35, 45), r, 12), 130);
+T[52] = paint((x, y, r) => y < 4 ? jitter(rgb(170, 35, 45), r, 12) : (x === 4 || x === 11) && y === 9 ? rgb(90, 230, 230) : jitter(rgb(35, 20, 50), r, 10), 131);
+
+T[53] = paint((x, y, r) => x === 12 && y > 6 && y < 10 ? rgb(240, 200, 60) : x === 0 || x === 15 || x % 5 === 0 ? rgb(90, 60, 30) : jitter(rgb(155, 110, 60), r, 10), 140);
+T[54] = paint((x, y, r) => x < 3 ? jitter(rgb(155, 110, 60), r, 10) : rgb(0, 0, 0, 0), 141);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
@@ -228,6 +234,42 @@ export function toolIcon(id) {
   else if (id === 232) { for (let y = 3; y < 11; y++) for (let x = 6; x < 13; x++) px(ctx, x, y, [150, 75, 35]); for (let i = 2; i < 7; i++) px(ctx, i, 15 - i, [240, 235, 220]); }
   else if (id === 233) { for (let y = 6; y < 11; y++) for (let x = 1; x < 15; x++) px(ctx, x, y, [210, 40, 40]); for (let y = 3; y < 6; y++) for (let x = 4; x < 12; x++) px(ctx, x, y, [150, 210, 240]); for (const x of [3, 4, 11, 12]) for (const y of [11, 12]) px(ctx, x, y, [30, 30, 30]); }
   else if (id === 234) { for (let y = 1; y < 15; y++) for (let x = 4; x < 12; x++) px(ctx, x, y, y < 2 || y > 12 || x === 4 || x === 11 ? [30, 30, 35] : [70, 160, 240]); for (const y of [4, 7]) for (const x of [6, 9]) px(ctx, x, y, y === 4 ? [255, 200, 40] : [80, 210, 100]); px(ctx, 7, 13, [200, 200, 200]); }
+  else if (id >= 235 && id <= 237) { const c = id === 235 ? [72, 76, 80] : id === 236 ? [128, 24, 48] : [90, 90, 100], w = id === 237 ? 2 : 4;
+    for (let y = 1; y < 15; y++) for (let x = w; x < 16 - w; x++) px(ctx, x, y, y < 3 || y > 12 || x === w || x === 15 - w ? c : [70, 160, 240]); px(ctx, 7, 2, [20, 20, 20]); }
+  else if (id >= 240 && id <= 245) { const gem = [[230, 60, 60], [255, 160, 30], [80, 150, 255], [80, 220, 120], [255, 110, 20], [255, 100, 180]][id - 240];
+    for (let y = 2; y < 14; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, x > 10 ? [235, 225, 195] : x < 5 ? [85, 40, 110] : [140, 70, 180]);
+    for (let y = 6; y < 10; y++) for (let x = 6; x < 9; x++) px(ctx, x, y, gem); }
+  else if (id === 246) { for (let y = 1; y < 15; y++) for (let x = 3; x < 13; x++) if (y < 10 || (x > y - 7 && x < 22 - y)) px(ctx, x, y, x === 7 || x === 8 || y === 5 ? [210, 210, 215] : [130, 90, 50]); }
+  else if (id === 247) { for (let y = 2; y < 15; y++) for (let x = 4; x < 12; x++) if (!(y > 9 && (x < 6 || x > 9))) px(ctx, x, y, (y === 4 && (x === 6 || x === 9)) ? [40, 160, 90] : [240, 200, 60]); for (const x of [2, 3, 12, 13]) for (let y = 7; y < 9; y++) px(ctx, x, y, [240, 200, 60]); }
+  else if (id === 248) { for (let i = 5; i < 15; i++) { px(ctx, i, 15 - i, [225, 232, 240]); px(ctx, i, 14 - i, [160, 170, 185]); } for (let i = 1; i < 5; i++) px(ctx, i, 15 - i, [150, 30, 40]); px(ctx, 4, 9, [30, 30, 30]); px(ctx, 6, 11, [30, 30, 30]); }
+  else if (id === 249) { for (let y = 5; y < 14; y++) for (let x = 3; x < 13; x++) px(ctx, x, y, [55, 60, 75]); for (let y = 7; y < 11; y++) for (let x = 6; x < 10; x++) px(ctx, x, y, [240, 50, 50]); for (let y = 1; y < 5; y++) px(ctx, 11, y, [200, 200, 210]); }
+  else if (id >= 250 && id <= 257) { // еда
+    const dot = (cx, cy, rx, ry, c) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) px(ctx, x, y, c); };
+    if (id === 250) { dot(8, 9, 5, 5, [215, 40, 40]); dot(9, 3, 2, 1, [60, 160, 60]); }
+    if (id === 251) { dot(8, 6, 6, 3, [215, 150, 60]); dot(8, 9, 6, 1, [70, 160, 60]); dot(8, 10, 6, 1, [110, 55, 30]); dot(8, 12, 6, 1.5, [215, 150, 60]); }
+    if (id === 252) { dot(8, 8, 7, 7, [210, 140, 60]); dot(8, 8, 5.5, 5.5, [250, 205, 80]); for (const [x, y] of [[6, 6], [10, 7], [7, 10]]) dot(x, y, 1.3, 1.3, [200, 45, 35]); }
+    if (id === 253) { for (let y = 7; y < 14; y++) for (let x = 2; x < 14; x++) px(ctx, x, y, y < 9 || y === 11 ? [250, 235, 240] : [190, 110, 60]); dot(8, 5, 1.5, 1.5, [220, 30, 60]); }
+    if (id === 254) { for (let i = 0; i < 9; i++) for (let j = 0; j < 3 - i / 4; j++) px(ctx, 3 + i + j, 13 - i, [245, 130, 20]); dot(12, 4, 2, 2, [60, 170, 60]); }
+    if (id === 255) { dot(8, 9, 7, 5, [140, 90, 50]); dot(8, 7, 6, 2, [235, 140, 40]); }
+    if (id === 256) { dot(8, 7, 7, 7, [40, 140, 50]); dot(8, 6, 6, 5.5, [230, 60, 70]); for (let y = 0; y < 6; y++) for (let x = 0; x < 16; x++) ctx.clearRect(x, y, 1, 1); for (const x of [5, 8, 11]) px(ctx, x, 9, [20, 20, 20]); }
+    if (id === 257) { dot(8, 5, 4, 4, [250, 170, 200]); for (let y = 9; y < 15; y++) for (let x = 5 + (y - 9) / 2; x < 11 - (y - 9) / 2; x++) px(ctx, Math.floor(x), y, [215, 160, 90]); }
+  }
+  else if (id >= 262 && id <= 268) { const olive = [75, 90, 40], dark = [50, 58, 28];
+    const box = (x0, y0, x1, y1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) px(ctx, x, y, (x * 3 + y * 5) % 7 < 2 ? dark : olive); };
+    if (id === 262) { box(4, 4, 11, 7); box(3, 8, 4, 11); box(11, 8, 12, 11); }
+    if (id === 263) { box(3, 3, 5, 5); box(10, 3, 12, 5); box(3, 6, 12, 13); }
+    if (id === 264) { box(4, 2, 11, 5); box(4, 6, 6, 13); box(9, 6, 11, 13); }
+    if (id === 265) { box(3, 7, 6, 13); box(9, 7, 12, 13); }
+    if (id >= 266) { const top = id === 268 ? 4 : 2; for (let i = 0; i < 8; i++) px(ctx, id === 268 ? 11 - Math.floor(i * i / 12) : 8 + (7 - i) / 2 | 0, top + i, [220, 228, 236]);
+      for (let y = 10; y < 15; y++) px(ctx, id === 268 ? 7 : 8, y, id === 267 ? [70, 90, 200] : [40, 30, 25]); if (id === 267) for (let y = 9; y < 15; y++) px(ctx, 10, y, [70, 90, 200]); } }
+  else if (id >= 270 && id <= 282) { const col = id < 275 ? [220, 50, 50] : id < 278 ? [200, 200, 230] : id < 281 ? [80, 200, 255] : id === 281 ? [255, 110, 180] : [240, 190, 50];
+    for (let y = 6; y < 15; y++) for (let x = 4; x < 12; x++) if (!((y === 6 || y === 14) && (x === 4 || x === 11))) px(ctx, x, y, y > 8 ? col : [215, 235, 245]);
+    for (let y = 3; y < 6; y++) for (let x = 6; x < 10; x++) px(ctx, x, y, y === 3 ? [130, 90, 50] : [215, 235, 245]); }
+  else if (id === 283 || id === 284) { const col = id === 283 ? [200, 205, 215] : [240, 200, 60];
+    for (let y = 2; y < 7; y++) for (let x = 2; x < 7; x++) if (x === 2 || x === 6 || y === 2 || y === 6) px(ctx, x, y, col);
+    for (let i = 6; i < 14; i++) { px(ctx, i, i, col); px(ctx, i + 1, i, col); } px(ctx, 11, 13, col); px(ctx, 13, 15, col); px(ctx, 10, 12, col); }
+  else if (id >= 285 && id <= 287) { for (let y = 4; y < 14; y++) for (let x = 3 + (y > 9 ? 1 : 0); x < 13 - (y > 9 ? 1 : 0); x++) px(ctx, x, y, y < 7 && x > 4 && x < 11 ? (id === 286 ? [50, 110, 230] : id === 287 ? [255, 120, 20] : [90, 90, 98]) : [195, 198, 205]); for (let x = 5; x < 11; x++) px(ctx, x, 2, [120, 120, 128]); px(ctx, 4, 3, [120, 120, 128]); px(ctx, 11, 3, [120, 120, 128]); }
+  else if (id === 288) { for (let i = 3; i < 14; i++) px(ctx, 16 - i, i, [130, 90, 50]); for (let y = 2; y < 8; y++) for (let x = 8; x < 14; x++) if (x + y > 12 && x + y < 19) px(ctx, x, y, [180, 140, 80]); }
   else if (id === 230) { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) px(ctx, x, y, [45, 45, 52]); px(ctx, 7, 3, [230, 50, 50]); for (const y of [6, 8, 10, 12]) for (const x of [6, 9]) px(ctx, x, y, [200, 200, 205]); }
   else if (id === 228) { for (let y = 2; y < 14; y++) for (let x = 6; x <= 9; x++) px(ctx, x, y, y < 5 ? [200, 40, 40] : [90, 110, 50]); for (const x of [4, 5, 10, 11]) for (let y = 11; y < 14; y++) px(ctx, x, y, [50, 50, 50]); }
   else if (id === I.BULLET) { for (const x of [4, 7, 10]) for (let y = 4; y < 13; y++) { px(ctx, x, y, y < 7 ? [190, 110, 60] : [225, 185, 60]); px(ctx, x + 1, y, y < 7 ? [150, 80, 45] : [180, 140, 40]); } }

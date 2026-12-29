@@ -255,8 +255,14 @@ function moveAxis(axis, d) {
 
 let lastSpace = 0, lastW = 0;
 function physics(dt) {
-  const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.y;
-  const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  let fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.y;
+  let strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  if (ride?.passenger) { // пассажира везёт машина
+    P.pos.x += (ride.x - P.pos.x) * 0.25; P.pos.z += (ride.z - P.pos.z) * 0.25; P.pos.y = ride.y + 0.5; P.vel.x = P.vel.y = P.vel.z = 0; return;
+  }
+  if (ride) { // за рулём: вперёд/назад и поворот
+    fwd = pedal.gas || fwd; P.yaw -= (pedal.turn || strafe) * dt * 2.2; strafe = 0;
+  }
   if (seat) { // сидим, пока не пошли и не прыгнули
     if (Math.abs(fwd) < 0.3 && Math.abs(strafe) < 0.3 && !keys.Space && !touchState.up) { P.vel.x = P.vel.y = P.vel.z = 0; return; }
     P.pos.y = seat.y + 1.05; seat = null;
@@ -271,6 +277,7 @@ function physics(dt) {
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
   if (P.inWater && !P.flying) speed *= 0.55;
   else if (driving && !P.flying) speed *= 2.8; // машина
+  if (Date.now() < fastUntil) speed *= 1.5; // зелье скорости
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
   let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
@@ -952,7 +959,133 @@ function settingsMenu(m) {
   box.lastChild.textContent = m.has ? `Искорка сейчас ${m.on ? 'включена' : 'выключена'}` : m.shared ? 'Вам дали доступ к чужой Искорке. Включает и выключает её хозяин.' : 'Искорки у вас пока нет';
   const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; b.style.cssText = 'display:block;padding:10px 16px;margin:6px 0;font-size:16px'; box.appendChild(b); };
   if (m.has) add(m.on ? '⏹ Выключить помощника' : '▶️ Включить помощника', () => send({ t: 'chat', text: `/настройки bot ${m.on ? 'off' : 'on'}` }));
+  if (m.has) {
+    const name = document.createElement('input'); name.value = m.name; name.maxLength = 16; name.style.cssText = 'padding:8px;width:180px';
+    name.onkeydown = (e) => e.stopPropagation(); box.appendChild(name);
+    add('✏️ Переименовать помощника', () => send({ t: 'chat', text: `/настройки name ${name.value.trim()}` }));
+  }
+  if (m.has) add(m.pro ? '⭐ Отключить Pro+' : '⭐ Подписка Pro+: атакует зомби, 1000 🪙 за игровой день', () => send({ t: 'chat', text: `/настройки pro ${m.pro ? 'off' : 'on'}` }));
   add('👕 Сменить скин', skinMenu);
+}
+let fastUntil = 0;
+const carMeshes = new Map();
+let ride = null;
+const pedal = { gas: 0, turn: 0 };
+function carControls(show, near) {
+  let box = $('carPad');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'carPad';
+    const make = (parent, text, css, down, up) => {
+      const b = document.createElement('button'); b.textContent = text;
+      b.style.cssText = 'position:fixed;width:84px;height:84px;font-size:36px;border-radius:14px;background:#0007;color:#fff;border:2px solid #fff8;z-index:30;touch-action:none;user-select:none;' + css;
+      b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); down(); };
+      if (up) b.onpointerup = b.onpointercancel = b.onpointerleave = up;
+      b.ontouchstart = (e) => e.stopPropagation();
+      parent.appendChild(b); return b;
+    };
+    const drive = document.createElement('div'); drive.id = 'carDrive'; box.appendChild(drive);
+    make(drive, '⏫', 'left:40px;bottom:120px', () => { pedal.gas = 1; }, () => { pedal.gas = 0; });
+    make(drive, '⏬', 'left:40px;bottom:24px', () => { pedal.gas = -1; }, () => { pedal.gas = 0; });
+    make(drive, '⬅️', 'right:130px;bottom:40px', () => { pedal.turn = -1; }, () => { pedal.turn = 0; });
+    make(drive, '➡️', 'right:30px;bottom:40px', () => { pedal.turn = 1; }, () => { pedal.turn = 0; });
+    make(box, '🔑', 'right:80px;bottom:140px', () => send({ t: 'chat', text: '/car exit' })).id = 'carExit';
+    make(box, '🚗', 'left:50%;top:80px', () => send({ t: 'chat', text: '/car sit' })).id = 'carSit';
+    document.body.appendChild(box);
+  }
+  const driver = show && !show.passenger;
+  $('carDrive').style.display = driver ? '' : 'none';
+  $('carExit').style.display = show ? '' : 'none';
+  $('carSit').style.display = !show && near ? '' : 'none';
+  // пока в машине, прячем обычный джойстик и кнопки
+  for (const id of ['joy', 'touchBtns']) $(id).style.visibility = show ? 'hidden' : '';
+  if (!driver) pedal.gas = pedal.turn = 0;
+}
+function drawCars(list) {
+  const alive = new Set();
+  let mine = null, near = false;
+  for (const [id, dim, x, y, z, ry, driver, riders] of list) {
+    alive.add(id);
+    let g = carMeshes.get(id);
+    if (!g) {
+      g = new THREE.Group();
+      for (const [w, h, d, color, px, py, pz] of [[2.3, 0.6, 4, 0xd62828, 0, 0.75, 0], [2.05, 0.7, 2.1, 0x9ad4f5, 0, 1.4, 0.35], [2.1, 0.12, 2.15, 0xa81e1e, 0, 1.8, 0.35], ...[[-1.15, -1.3], [1.15, -1.3], [-1.15, 1.3], [1.15, 1.3]].map(([a, b]) => [0.35, 0.8, 0.8, 0x151515, a, 0.4, b]), [0.4, 0.2, 0.05, 0xfff2a8, -0.7, 0.8, -2.02], [0.4, 0.2, 0.05, 0xfff2a8, 0.7, 0.8, -2.02]]) {
+        const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); part.position.set(px, py, pz); g.add(part);
+      }
+      scene.add(g); carMeshes.set(id, g);
+    }
+    const seat = riders.indexOf(myId), inside = driver === myId || seat >= 0;
+    g.visible = dim === currentDim && !inside; // свою изнутри не рисуем, чтобы не закрывала обзор
+    g.position.set(x, y, z); g.rotation.y = ry;
+    if (inside) {
+      const [sx, sz] = [[0.5, -0.3], [-0.5, 0.8], [0.5, 0.8]][seat] || [0, 0];
+      mine = { passenger: seat >= 0, x: x + sx * Math.cos(ry) + sz * Math.sin(ry), y, z: z - sx * Math.sin(ry) + sz * Math.cos(ry) };
+    } else if (dim === currentDim && Math.hypot(x - P.pos.x, z - P.pos.z) < 5 && riders.length < 3) near = true;
+  }
+  for (const [id, g] of carMeshes) if (!alive.has(id)) { scene.remove(g); carMeshes.delete(id); }
+  if (!!mine !== !!ride) toast(mine ? (mine.passenger ? 'Вы пассажир' : 'Вы за рулём') : 'Вы вышли из машины');
+  ride = mine; driving = !!mine && !mine.passenger;
+  carControls(mine, near);
+}
+function claimMenu(m) {
+  market(`Территория ${m.size}`, m.members.map((n) => [n, 'Удалить', `/excited del ${n}`]));
+  const box = $('market');
+  if (!m.members.length) box.lastChild.textContent = 'Друзей пока не добавлено';
+  const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; b.style.cssText = 'padding:9px 14px;margin:4px;font-size:15px'; box.appendChild(b); };
+  add(m.nopvp ? '⚔️ Драки запрещены (разрешить)' : '🕊 Драки разрешены (запретить)', () => send({ t: 'chat', text: '/excited pvp' }));
+  const nick = document.createElement('input'); nick.placeholder = 'Ник друга'; nick.style.cssText = 'padding:8px;margin:4px';
+  nick.onkeydown = (e) => e.stopPropagation(); box.appendChild(nick);
+  add('➕ Добавить', () => send({ t: 'chat', text: `/excited add ${nick.value.trim()}` }));
+  add('🗑 Снять приват', () => { if (confirm('Снять приват?')) { send({ t: 'chat', text: '/excited remove' }); closeUI(); } });
+}
+// нажали мимо окна инвентаря с предметом в руке — он вылетает на землю
+addEventListener('pointerdown', (e) => {
+  const panel = $('invTitle')?.parentElement;
+  if (!cursor || !panel || !panel.offsetParent && !panel.getClientRects().length) return;
+  const b = panel.getBoundingClientRect();
+  if (e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) return;
+  e.preventDefault(); e.stopPropagation();
+  slotAction('drop', 0, {});
+}, true);
+const dropMeshes = new Map();
+function drawDrops(list) {
+  const alive = new Set();
+  for (const [id, dim, x, y, z, item] of list) {
+    alive.add(id);
+    let m = dropMeshes.get(id);
+    if (!m) {
+      const icon = iconFor(item), canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
+      const tex = new THREE.CanvasTexture(canvas); tex.magFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+      const paint = () => { canvas.getContext('2d').drawImage(icon, 0, 0, 64, 64); tex.needsUpdate = true; };
+      if (icon.tagName === 'IMG' && !icon.complete) icon.onload = paint; else paint();
+      m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); m.scale.set(0.5, 0.5, 1); scene.add(m); dropMeshes.set(id, m);
+    }
+    m.visible = dim === currentDim; m.position.set(x, y + 0.35 + Math.sin(performance.now() / 300 + id) * 0.07, z);
+  }
+  for (const [id, m] of dropMeshes) if (!alive.has(id)) { scene.remove(m); m.material.map.dispose(); m.material.dispose(); dropMeshes.delete(id); }
+}
+// //ID: номера открытых блоков вокруг игрока
+let idTimer = null;
+const idGroup = new THREE.Group(), idMats = new Map();
+function idMaterial(id) {
+  if (!idMats.has(id)) {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 32;
+    const g = cv.getContext('2d'); g.fillStyle = '#000a'; g.fillRect(0, 0, 64, 32); g.fillStyle = '#fff'; g.font = 'bold 22px monospace'; g.textAlign = 'center'; g.fillText('#' + id, 32, 24);
+    idMats.set(id, new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv) }));
+  }
+  return idMats.get(id);
+}
+function drawIds() {
+  idGroup.clear();
+  const bx = Math.floor(P.pos.x), by = Math.floor(P.pos.y), bz = Math.floor(P.pos.z);
+  for (let x = bx - 6; x <= bx + 6; x++) for (let y = by - 2; y <= by + 3; y++) for (let z = bz - 6; z <= bz + 6; z++) {
+    const id = getBlock(x, y, z);
+    if (id === B.AIR || getBlock(x, y + 1, z) !== B.AIR) continue;
+    const s = new THREE.Sprite(idMaterial(id)); s.position.set(x + 0.5, y + 1.2, z + 0.5); s.scale.set(0.4, 0.2, 1); idGroup.add(s);
+  }
+}
+function toggleIds() {
+  if (idTimer) { clearInterval(idTimer); idTimer = null; scene.remove(idGroup); return toast('Номера блоков выключены'); }
+  scene.add(idGroup); drawIds(); idTimer = setInterval(drawIds, 700); toast('Номера блоков включены');
 }
 function homes(m) {
   market('Дома', []);
@@ -984,6 +1117,7 @@ function updateNight() {
   scene.background = skyNow; scene.fog.color.copy(skyNow);
 }
 function showShot(m) {
+  if (m.melee) { if (m.by === myId) slash(); return; } // ближний бой: взмах, без пули
   const geometry = new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(m.from.x, m.from.y, m.from.z),
     new THREE.Vector3(m.to.x, m.to.y, m.to.z),
@@ -1068,6 +1202,10 @@ function doBreak(t) {
 }
 let seat = null;
 function doPlace(t) {
+  const tool = heldId();
+  if (tool === 288) { send({ t: 'chat', text: `//pos ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (tool === 285) { send({ t: 'chat', text: `/bucket ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (tool === 286 || tool === 287) { send({ t: 'chat', text: `/bucket ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
   if (!touchState.down) { // присев, можно ставить блоки на мебель
     if (t.id === B.CHAIR || t.id === B.POUF || t.id === B.BED) {
       seat = t; P.pos.x = t.x + 0.5; P.pos.z = t.z + 0.5; P.pos.y = t.y + (t.id === B.BED ? 0.1 : 0.45);
@@ -1079,9 +1217,12 @@ function doPlace(t) {
   const held = heldId();
   const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
+  if (held >= 270 && held <= 282) { send({ t: 'chat', text: '/drink' }); placeCooldown = 0.9; return; }
   if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
-  if (held === 233) { driving = !driving; toast(driving ? 'Вы за рулём' : 'Вы вышли из машины'); placeCooldown = 0.6; return; }
+  if (held === 233 || held === 283) { send({ t: 'chat', text: held === 233 ? '/car place' : '/car use' }); placeCooldown = 0.8; return; }
+  if (t.id === B.DOOR || t.id === B.DOOR_OPEN) { send({ t: 'chat', text: `/door use ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
+  if (held === B.DOOR) { send({ t: 'chat', text: `/door place ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
   if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
@@ -1204,6 +1345,7 @@ function makeAvatar(info) {
   return av;
 }
 function applyAvatarArmor(av, armor) {
+  militaryGear(av, armor || []);
   if (!av) return;
   const [h, c, l, b] = armor || [0, 0, 0, 0];
   if (c && ITEMS[c]?.color != null) av.body.material.color?.setHex(ITEMS[c].color);
@@ -1264,6 +1406,7 @@ function durBar(st) {
   return `<span class="dur"><i style="width:${(p * 100).toFixed(0)}%;background:${col}"></i></span>`;
 }
 function fillSlot(el, st, opts = {}) {
+  if (st) el.dataset.item = itemName(st.id) + (st.lock ? ` · ID ${st.lock}` : ''); else delete el.dataset.item;
   el.innerHTML = '';
   el.className = 'slot' + (opts.sel ? ' sel' : '') + (!st ? ' empty' : '');
   if (opts.num) el.insertAdjacentHTML('beforeend', `<span class="num">${opts.num}</span>`);
@@ -1274,6 +1417,21 @@ function fillSlot(el, st, opts = {}) {
   el.insertAdjacentHTML('beforeend', durBar(st));
   el.title = itemName(st.id) + (st.dur != null && maxDur(st.id) ? ` (${st.dur}/${maxDur(st.id)})` : '');
 }
+// зажали предмет — над пальцем появляется его название (поверх любых окон)
+let nameTip = null, tipTimer = 0;
+const hideName = () => { clearTimeout(tipTimer); nameTip?.remove(); nameTip = null; };
+addEventListener('pointerdown', (e) => {
+  hideName();
+  const name = e.target.closest?.('[data-item]')?.dataset.item;
+  if (!name) return;
+  const x = e.clientX, y = e.clientY;
+  tipTimer = setTimeout(() => {
+    nameTip = document.createElement('div'); nameTip.textContent = name;
+    nameTip.style.cssText = `position:fixed;left:${Math.max(90, Math.min(innerWidth - 90, x))}px;top:${Math.max(8, y - 64)}px;transform:translateX(-50%);z-index:9999;background:#140a1e;color:#fff;border:2px solid #5a2ca0;border-radius:6px;padding:6px 12px;font-size:17px;white-space:nowrap;pointer-events:none`;
+    document.body.appendChild(nameTip);
+  }, 350);
+}, true);
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, hideName, true);
 function makeSlot(st, opts, onDown) {
   const d = document.createElement('div');
   fillSlot(d, st, opts);
@@ -1367,17 +1525,25 @@ function renderCreative() {
 }
 function renderInventory() {
   $('invTitle').textContent = workOpen ? 'Верстак' : (creative() ? 'Инвентарь — креатив' : 'Инвентарь');
-  for (const [label, where] of [['✂️ Разделить', 'split'], ['🗑 Выбросить', 'trash']]) {
-    const b = document.createElement('button');
-    b.textContent = label; b.style.cssText = 'margin-left:10px;padding:6px 10px;font-size:14px';
-    b.onclick = () => cursor ? slotAction(where, 0, {}) : toast('Сначала нажмите на предмет');
-    $('invTitle').appendChild(b);
-  }
   const armorPh = ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'];
   const ac = $('armorCol'); ac.innerHTML = '';
   for (let i = 0; i < 4; i++) ac.appendChild(makeSlot(bag.armor[i], { ph: armorPh[i] }, (e) => slotAction('armor', i, e)));
   ac.appendChild(makeSlot(bag.off, { ph: '🤚 Левая' }, (e) => slotAction('off', 0, e)));
   renderPreview();
+  if ($('skinBtn')) $('skinBtn').style.display = 'none'; // не закрывает вкладки
+  $('toolSlots')?.remove();
+  const tools = document.createElement('div'); tools.id = 'toolSlots';
+  const pv = $('playerPreview');
+  $('invEquip').style.position = 'relative';
+  tools.style.cssText = `position:absolute;left:${pv.offsetLeft}px;top:${pv.offsetTop + pv.offsetHeight + 6}px;display:grid;grid-template-columns:auto auto auto;gap:4px;align-items:center`;
+  const arrow = document.createElement('span'); arrow.textContent = '→'; arrow.style.cssText = 'font-size:22px;color:#333;text-align:center';
+  const label = (t) => { const e = document.createElement('span'); e.textContent = t; e.style.cssText = 'font-size:12px;color:#333'; return e; };
+  tools.append(
+    makeSlot(bag.s1, { ph: 'Разделитель' }, (e) => slotAction('split', 0, e)), arrow,
+    makeSlot(bag.s2, {}, (e) => slotAction('split2', 0, e)),
+    makeSlot(null, { ph: 'Удалить' }, (e) => slotAction('trash', 0, e)), label(' ✖ удалить'), label(''));
+  $('invEquip').appendChild(tools);
+  requestAnimationFrame(() => { tools.style.left = pv.offsetLeft + 'px'; tools.style.top = pv.offsetTop + pv.offsetHeight + 6 + 'px'; }); // после отрисовки окна
   $('craft2x2').classList.toggle('hidden', workOpen);
   $('workBox').classList.toggle('hidden', !workOpen);
   if (!workOpen) { bindGrid($('craftGrid'), bag.craft, 'craft'); renderResult($('craftResult'), false); }
@@ -1531,6 +1697,7 @@ function openUI(name) {
 function closeUI(relock = true) {
   const was = uiOpen; uiOpen = null;
   $('market')?.remove();
+  if ($('skinBtn')) $('skinBtn').style.display = '';
   if (was === 'inv') send({ t: 'invClose' });
   workOpen = false;
   $('chat').classList.remove('open'); $('chatInput').classList.add('hidden'); $('chatInput').value = ''; $('chatInput').blur();
@@ -1709,6 +1876,13 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'ids': toggleIds(); break;
+    case 'drops': drawDrops(m.list); break;
+    case 'claim': claimMenu(m); break;
+    case 'zap': zap(m); break;
+    case 'cars': drawCars(m.list); break;
+    case 'speed': fastUntil = Date.now() + m.sec * 1000; break;
+    case 'hidden': for (const [id, q] of remotes) q.av.head.parent.visible = !m.ids.includes(id); break;
     case 'help': market('Все команды', []); $('market').lastChild.textContent = m.list.join('\n'); $('market').lastChild.style.cssText = 'white-space:pre-wrap;line-height:1.6'; break;
     case 'settings': settingsMenu(m); break;
     case 'bots': botIds = m.ids; break;
