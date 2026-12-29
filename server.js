@@ -1458,6 +1458,34 @@ function territory(ws, c, cmd, parts, reply) {
   send(ws, { t: 'claim', nopvp: q.nopvp, members: q.members.map((m) => players[m]?.nick || m), size: `${q.x2 - q.x1 + 1}×${q.z2 - q.z1 + 1}` });
 }
 
+// выброшенные вещи лежат на земле, пока их не подберут
+let drops = [], dropId = 1;
+function dropItem(c, stack) {
+  const w = W(c.dim), x = c.pos.x - Math.sin(c.pos.ry) * 3, z = c.pos.z - Math.cos(c.pos.ry) * 3;
+  const solid = (y) => BLOCKS[w.getBlock(Math.floor(x), y, Math.floor(z))]?.solid;
+  let y = Math.max(1, Math.floor(c.pos.y));
+  while (y < HEIGHT - 1 && solid(y)) y++;
+  while (y > 1 && !solid(y - 1)) y--;
+  drops.push({ id: dropId++, dim: c.dim, x, y, z, stack, at: Date.now() });
+  if (drops.length > 200) drops.shift();
+}
+setInterval(() => {
+  const now = Date.now();
+  drops = drops.filter((d) => {
+    if (now - d.at > 300000) return false;
+    if (now - d.at < 1500) return true;
+    for (const [ws, c] of clients) {
+      if (c.dim !== d.dim || c.rec.health <= 0 || Math.hypot(c.pos.x - d.x, c.pos.y - d.y, c.pos.z - d.z) > 1.4) continue;
+      const inv = c.rec.inventory, list = [inv.hotbar, inv.slots].find((l) => l.some((v) => !v));
+      if (!list) continue;
+      list[list.findIndex((v) => !v)] = d.stack; pushInv(ws, c.rec); scheduleSave();
+      return false;
+    }
+    return true;
+  });
+  broadcast({ t: 'drops', list: drops.map((d) => [d.id, d.dim, d.x, d.y, d.z, d.stack.id]) });
+}, 250);
+
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1773,6 +1801,7 @@ wss.on('connection', (ws) => {
         const before = armorIds(c.rec).join();
         const r = clickSlot(c.rec.inventory, c.rec.cursor, where, index, button, shift);
         c.rec.cursor = r.cursor || null;
+        if (r.dropped) dropItem(c, r.dropped);
         pushInv(ws, c.rec);
         if (armorIds(c.rec).join() !== before) broadcastArmor(c);
         scheduleSave();
