@@ -1347,8 +1347,17 @@ function duplicate(ws, c, parts, reply) {
 }
 function car(ws, c, parts, reply) {
   const inv = c.rec.inventory, sel = c.rec.sel | 0, item = inv.hotbar[sel];
-  const mine = world2.cars.find((q) => q.driver === c.id);
-  if (mine) { mine.driver = null; saveLocks(); return send(ws, { t: 'drive', on: false }); }
+  const mine = world2.cars.find((q) => q.driver === c.id || q.riders?.includes(c.id));
+  if (mine) { // выйти может и водитель, и пассажир
+    if (mine.driver === c.id) mine.driver = null; else mine.riders = mine.riders.filter((i) => i !== c.id);
+    return saveLocks();
+  }
+  if (parts[1] === 'exit') return;
+  if (parts[1] === 'sit') {
+    const near = world2.cars.find((v) => v.dim === c.dim && (v.riders?.length || 0) < 3 && Math.hypot(v.x - c.pos.x, v.z - c.pos.z) < 5);
+    if (!near) return reply('Свободного места рядом нет', 'error');
+    (near.riders ||= []).push(c.id); return;
+  }
   if (parts[1] === 'place') {
     if (item?.id !== 233) return;
     if (world2.cars.length >= 20) return reply('Слишком много машин', 'error');
@@ -1361,15 +1370,16 @@ function car(ws, c, parts, reply) {
   if (item?.id !== 283) return;
   const q = world2.cars.find((v) => v.lock === item.lock && v.dim === c.dim && !v.driver && Math.hypot(v.x - c.pos.x, v.z - c.pos.z) < 6);
   if (!q) return reply('Подойдите к своей машине', 'error');
-  q.driver = c.id; send(ws, { t: 'drive', on: true });
+  q.driver = c.id;
 }
 setInterval(() => {
   for (const q of world2.cars) {
+    q.riders = (q.riders || []).filter((id) => [...clients.values()].some((o) => o.id === id && o.dim === q.dim));
     if (!q.driver) continue;
     const c = [...clients.values()].find((o) => o.id === q.driver);
     if (!c || c.dim !== q.dim) q.driver = null; else Object.assign(q, { x: c.pos.x, y: c.pos.y, z: c.pos.z, ry: c.pos.ry });
   }
-  broadcast({ t: 'cars', list: world2.cars.map((q) => [q.id, q.dim, q.x, q.y, q.z, q.ry, q.driver]) });
+  broadcast({ t: 'cars', list: world2.cars.map((q) => [q.id, q.dim, q.x, q.y, q.z, q.ry, q.driver, q.riders || []]) });
 }, 200);
 
 // Pro+: 1000 монет за игровой день (20 минут), помощник бьёт зомби рядом с хозяином
