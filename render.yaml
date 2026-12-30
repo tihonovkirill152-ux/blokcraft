@@ -16,3 +16,7 @@ services:
         generateValue: true # пароль владельца — Render (kirill5056)
       - key: DATA_DIR
         value: ./data
+      - key: BACKUP_GIST_ID
+        sync: false
+      - key: BACKUP_TOKEN
+        sync: false

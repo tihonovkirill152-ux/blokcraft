@@ -6,7 +6,8 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells, SEA } from './public/js/worldgen.js';
+import { backupNow } from './backup.js'; // до чтения сохранений
+import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells, SEA, WINTER } from './public/js/worldgen.js';
 import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, registerModItems, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -117,6 +118,43 @@ const W = (dim) => worlds[dim] || worlds.overworld;
 const MID = Math.floor(WORLD_SIZE / 2);
 const GROUND = Math.min(30, Math.max(SEA + 1, createGenerator(overSeed, 'overworld').heightAt(MID, MID)));
 const SPAWN = { x: MID - 20, z: MID - 20, s: 41, y: GROUND - 8, h: 64 - GROUND + 8 };
+// новогодняя ёлка на площади и подарки под ней
+const TREE = { x: MID + 9, z: MID + 1 };
+const GIFT_SPOTS = [[-5, 0], [5, 0], [0, -5], [0, 5], [-4, -3], [4, -3], [-4, 3], [4, 3]]
+  .map(([dx, dz]) => ({ x: TREE.x + dx, y: GROUND + 1, z: TREE.z + dz }));
+const isSpawnGift = (dim, x, y, z) => WINTER && dim === 'overworld' && GIFT_SPOTS.some((s) => s.x === x && s.y === y && s.z === z);
+function buildTree(set) {
+  const g = GROUND;
+  for (let y = 1; y <= 2; y++) set(TREE.x, g + y, TREE.z, B.LOG);
+  [4, 3, 4, 3, 2, 3, 2, 1, 2, 1, 0].forEach((r, i) => {
+    const y = g + 3 + i;
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      if (Math.abs(dx) + Math.abs(dz) > r + Math.floor(r / 2)) continue;
+      const edge = Math.max(Math.abs(dx), Math.abs(dz)) === r && r > 1;
+      const toy = edge && (((dx * 7 + dz * 13 + i * 5) % 9) + 9) % 9 === 0;
+      set(TREE.x + dx, y, TREE.z + dz, toy ? (i % 2 ? B.LAMP : B.GOLD) : B.LEAVES);
+    }
+  });
+  set(TREE.x, g + 14, TREE.z, B.GLOWSTONE); // звезда
+  for (const s of GIFT_SPOTS) set(s.x, s.y, s.z, B.GIFT);
+}
+function openGift(c) {
+  const prizes = [['100 монет', 0, 0, 100], ['торт', 253, 2, 0], ['пиццу', 252, 3, 0], ['3 золотых слитка', I.GOLD_INGOT, 3, 0], ['2 алмаза', I.DIAMOND, 2, 0], ['500 монет', 0, 0, 500]];
+  const [text, id, n, coins] = prizes[crypto.randomInt(prizes.length)];
+  if (coins) c.rec.coins += coins;
+  if (id) addInv(c.rec, id, n);
+  pushState(c.key);
+  sysChat(`🎁 ${c.rec.nick} открыл подарок и получил ${text}! С наступающим!`, 'info');
+}
+// каждые 10 минут под ёлкой появляются новые подарки
+if (WINTER) setInterval(() => {
+  const w = W('overworld');
+  for (const s of GIFT_SPOTS) if (w.getBlock(s.x, s.y, s.z) === B.AIR) {
+    w.setBlock(s.x, s.y, s.z, B.GIFT);
+    broadcast({ t: 'block', dim: 'overworld', ...s, id: B.GIFT }, null, 'overworld');
+  }
+}, 10 * 60000).unref();
+
 function buildSpawn() {
   const w = W('overworld');
   const set = (x, y, z, id) => { if (w.getBlock(x, y, z) !== id) w.setBlock(x, y, z, id); };
@@ -132,6 +170,7 @@ function buildSpawn() {
     for (let y = 1; y <= 3; y++) set(MID + x, g + y, MID + z, B.LOG);
     set(MID + x, g + 4, MID + z, B.LAMP);
   }
+  if (WINTER) buildTree(set);
   // отель 21×13
   const x0 = MID - 10, z0 = MID - 19, W0 = 21, D = 13;
   const at = (x, y, z, id) => set(x0 + x, g + y, z0 + z, id);
@@ -1891,7 +1930,7 @@ wss.on('connection', (ws) => {
           const lock = world2.doors[`${c.dim},${x},${y},${z}`] || world2.doors[`${c.dim},${x},${y - 1},${z}`];
           if (lock && !c.rec.owner && ![...c.rec.inventory.hotbar, ...c.rec.inventory.slots].some((s) => s?.lock === lock)) return send(ws, { t: 'block', dim: c.dim, x, y, z, id });
         }
-        if (protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужая территория, дом или спавн' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
+        if (!isSpawnGift(c.dim, x, y, z) && protectedFrom(c.key, c.dim, x, y, z)) { send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Это чужая территория, дом или спавн' }); return send(ws, { t: 'block', dim: c.dim, x, y, z, id }); }
         if (id !== B.AIR && !c.rec.creative) quest(c, 'dig');
         const def = BLOCKS[id];
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
@@ -1912,6 +1951,7 @@ wss.on('connection', (ws) => {
           let drop = dropFor(id, tool, false);
           if (id === B.GRAVEL && drop === B.GRAVEL && Math.random() < 0.15) drop = I.FLINT;
           if (drop) addInv(c.rec, drop, 1);
+          if (id === B.GIFT) openGift(c);
           if (isTool(tool) || tool === I.FLINT_STEEL) wearItem(c.rec.inventory, tool, 1);
           pushInv(ws, c.rec);
           scheduleSave();
@@ -2084,7 +2124,7 @@ setInterval(() => {
 setInterval(() => { for (const ws of wss.clients) { if (ws.isAlive === false) { ws.terminate(); continue; } ws.isAlive = false; ws.ping(); } }, 30000);
 wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => (ws.isAlive = true)); });
 
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { saveAll(); await backupNow(); process.exit(0); });
 
 setInterval(tickScreens, 100);
 setInterval(tickFires, 500);
