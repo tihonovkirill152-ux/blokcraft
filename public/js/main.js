@@ -119,6 +119,35 @@ function updateSnow(dt) {
   a.needsUpdate = true;
 }
 
+// ======================= Табло лидеров =======================
+let board = null, boardText = '';
+function drawBoard(m) {
+  if (!board) {
+    const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 512;
+    const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.5), new THREE.MeshBasicMaterial({ map, side: THREE.FrontSide }));
+    mesh.position.set(...m.pos); mesh.rotation.y = 1.27; // лицом к точке появления
+    scene.add(mesh);
+    board = { canvas, map, mesh };
+  }
+  board.mesh.visible = currentDim === 'overworld';
+  const text = JSON.stringify(m.cols);
+  if (text === boardText) return;
+  boardText = text;
+  const g = board.canvas.getContext('2d');
+  g.fillStyle = '#14213d'; g.fillRect(0, 0, 1024, 512);
+  g.strokeStyle = '#ffc93c'; g.lineWidth = 14; g.strokeRect(7, 7, 1010, 498);
+  g.textAlign = 'center'; g.fillStyle = '#ffc93c'; g.font = 'bold 56px sans-serif';
+  g.fillText('ЛУЧШИЕ ИГРОКИ', 512, 78);
+  m.cols.forEach((col, i) => {
+    const x = 182 + i * 330;
+    g.fillStyle = '#7fd8ff'; g.font = 'bold 42px sans-serif'; g.fillText(col.title, x, 155);
+    g.fillStyle = '#fff'; g.font = '34px sans-serif';
+    col.rows.forEach(([nick, v], n) => g.fillText(`${n + 1}. ${nick} — ${v}`, x, 225 + n * 60, 310));
+  });
+  board.map.needsUpdate = true;
+}
+
 // ======================= Мир =======================
 const ci = (cx, cz) => `${cx},${cz}`;
 const outsideWorld = (x, z) => currentDim === 'overworld'
@@ -1911,6 +1940,7 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'board': drawBoard(m); break;
     case 'info': {
       market(m.title, m.rows.filter((r) => r[1]));
       const box = $('market');
@@ -2165,6 +2195,7 @@ function frame(now) {
   scene.userData.clouds.offset.x += dt * 0.002;
   updateNight();
   updateSnow(dt);
+  if (board) board.mesh.visible = currentDim === 'overworld';
   moveBots();
   showCoords();
   placeVideos();
