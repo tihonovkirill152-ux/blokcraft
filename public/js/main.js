@@ -724,7 +724,7 @@ const zGeo = new THREE.BoxGeometry(1, 1, 1);
 const zMats = [0x4f8a3c, 0x2e7d8c, 0x2b2f6b].map((color) => new THREE.MeshLambertMaterial({ color }));
 function drawZombies(list) {
   const alive = new Set();
-  for (const [id, x, y, z, ry] of list) {
+  for (const [id, x, y, z, ry, size = 1] of list) {
     alive.add(id);
     let g = zombieMeshes.get(id);
     if (!g) {
@@ -734,7 +734,7 @@ function drawZombies(list) {
       }
       scene.add(g); zombieMeshes.set(id, g);
     }
-    g.position.set(x, y, z); g.rotation.y = ry; g.visible = currentDim === 'overworld';
+    g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(size); g.visible = currentDim === 'overworld';
   }
   for (const [id, g] of zombieMeshes) if (!alive.has(id) || currentDim !== 'overworld') { scene.remove(g); zombieMeshes.delete(id); }
 }
@@ -1880,6 +1880,14 @@ function handle(m, nick) {
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'info': {
+      market(m.title, m.rows.filter((r) => r[1]));
+      const box = $('market');
+      if (!m.rows.some((r) => r[1])) box.lastChild.remove();
+      const text = document.createElement('div'); text.textContent = m.rows.filter((r) => !r[1]).map((r) => r[0]).join('\n');
+      text.style.cssText = 'white-space:pre-wrap;line-height:1.7'; box.appendChild(text);
+      break;
+    }
     case 'ids': toggleIds(); break;
     case 'drops': drawDrops(m.list); break;
     case 'claim': claimMenu(m); break;
