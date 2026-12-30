@@ -70,6 +70,21 @@ export const BLOCKS = [
   { name: 'Подарок', solid: true, tex: [55, 56, 56], hardness: 0.4, drop: 0 },
 ];
 export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 47];
+// кровать в два блока: 48–51 изножье, 52–55 изголовье (по четырём направлениям от ног к голове)
+export const BED_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+B.BED_FOOT = 48; B.BED_HEAD = 52;
+for (let part = 0; part < 2; part++) for (let dir = 0; dir < 4; dir++) {
+  BLOCKS[48 + part * 4 + dir] = { name: 'Кровать', solid: true, transparent: true, tex: [57, 9, 57], hardness: 0.5, tool: 'axe', drop: B.BED, height: 0.56, bed: { part, dir } };
+}
+Object.assign(BLOCKS[B.BED], { transparent: true, height: 0.56, tex: [57, 9, 57] });
+export const isBed = (id) => id === B.BED || !!BLOCKS[id]?.bed;
+// где вторая половина кровати (или null)
+export function bedPartner(id, x, y, z) {
+  const bed = BLOCKS[id]?.bed;
+  if (!bed) return null;
+  const [dx, dz] = BED_DIRS[bed.dir], s = bed.part ? -1 : 1;
+  return { x: x + dx * s, y, z: z + dz * s, id: (bed.part ? B.BED_FOOT : B.BED_HEAD) + bed.dir };
+}
 
 function mulberry(a) {
   return function () {

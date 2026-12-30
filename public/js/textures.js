@@ -157,6 +157,10 @@ if (WINTER) {
   T[8] = paint((x, y, r) => { const p = leaves[y * 16 + x]; return p[3] && r() < 0.28 ? snow(r) : p; }, 162);
 }
 
+// 57 — одеяло, 58 — подушка
+T[57] = paint((x, y, r) => (y % 8 === 0 || x % 8 === 0) ? jitter(rgb(150, 28, 40), r, 8) : jitter(rgb(190, 40, 52), r, 12), 152);
+T[58] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 ? rgb(200, 205, 215) : jitter(rgb(240, 242, 246), r, 8), 153);
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;
