@@ -1679,6 +1679,8 @@ function community(ws, c, cmd, parts, reply) {
   const act = parts[1], name = String(parts[2] || '').slice(0, 16);
   if (act === 'create') {
     if (mine || !/^[a-zа-яё0-9_]{2,16}$/i.test(name) || Object.hasOwn(clans, name) || name in {}) return reply('Вы уже в клане или название занято (2–16 букв)', 'error');
+    if (c.rec.coins < 5000) return reply('Создать клан стоит 5000 монет', 'error');
+    c.rec.coins -= 5000; pushState(c.key); scheduleSave();
     clans[name] = { leader: c.key, members: [c.key], invites: [] };
   } else if (act === 'invite') {
     if (!mine || clans[mine].leader !== c.key || !players[arg]) return reply('Приглашает только лидер, игрок должен быть известен серверу', 'error');
@@ -1694,7 +1696,7 @@ function community(ws, c, cmd, parts, reply) {
   }
   saveClans();
   const now = clanOf(c.key);
-  if (!now) return info('Кланы', [['Создать: /clan create название'], ['Вступить по приглашению: /clan join название']]);
+  if (!now) return info('Кланы', [['Создать (5000 монет): /clan create название'], ['Вступить по приглашению: /clan join название']]);
   info(`Клан ${now}`, [...clans[now].members.map((k) => [`${clans[now].leader === k ? '👑 ' : ''}${players[k]?.nick || k}`]), ['Пригласить: /clan invite ник'], ['Чат клана: /c сообщение'], ['Выйти из клана', 'Выйти', '/clan leave']]);
 }
 
