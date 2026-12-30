@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE } from './worldgen.js';
+import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE, WINTER } from './worldgen.js';
 import { makeAtlas, blockIcon, crackTextures, COLS, ROWS, toolIcon } from './textures.js';
 import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, armorSpeedBonus, registerModItems, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
 
@@ -86,6 +86,37 @@ const matWater = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, t
   scene.add(clouds);
   scene.userData.clouds = tex;
   scene.userData.cloudMesh = clouds;
+}
+
+// ======================= Снегопад =======================
+const SNOW_BOX = 40, SNOW_TOP = 24;
+let snowfall = null;
+if (WINTER) {
+  const count = matchMedia('(pointer: coarse)').matches ? 700 : 1600;
+  const pos = new Float32Array(count * 3);
+  for (let i = 0; i < pos.length; i += 3) { pos[i] = Math.random() * SNOW_BOX; pos[i + 1] = Math.random() * SNOW_TOP; pos[i + 2] = Math.random() * SNOW_BOX; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  snowfall = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.12, transparent: true, opacity: 0.9, depthWrite: false }));
+  snowfall.frustumCulled = false;
+  scene.add(snowfall);
+}
+// снежинки живут в кубе вокруг игрока; под крышей и в других измерениях снега нет
+function updateSnow(dt) {
+  if (!snowfall) return;
+  const px = Math.floor(P.pos.x), pz = Math.floor(P.pos.z);
+  let roof = false;
+  for (let y = Math.floor(P.pos.y) + 2; y < HEIGHT && !roof; y++) roof = BLOCKS[getBlock(px, y, pz)].solid && getBlock(px, y, pz) !== B.LEAVES;
+  snowfall.visible = currentDim === 'overworld' && !roof;
+  if (!snowfall.visible) return;
+  const a = snowfall.geometry.attributes.position, p = a.array;
+  const wrap = (v, from, size) => from + ((((v - from) % size) + size) % size);
+  for (let i = 0; i < p.length; i += 3) {
+    p[i] = wrap(p[i] + Math.sin(p[i + 1] + i) * dt * 0.4, P.pos.x - SNOW_BOX / 2, SNOW_BOX);
+    p[i + 1] = wrap(p[i + 1] - dt * (1.5 + (i % 7) * 0.15), P.pos.y - 6, SNOW_TOP);
+    p[i + 2] = wrap(p[i + 2], P.pos.z - SNOW_BOX / 2, SNOW_BOX);
+  }
+  a.needsUpdate = true;
 }
 
 // ======================= Мир =======================
@@ -2133,6 +2164,7 @@ function frame(now) {
   }
   scene.userData.clouds.offset.x += dt * 0.002;
   updateNight();
+  updateSnow(dt);
   moveBots();
   showCoords();
   placeVideos();

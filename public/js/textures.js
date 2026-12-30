@@ -1,4 +1,6 @@
 // Процедурные пиксельные текстуры (рисуются на canvas, без сторонних ассетов)
+import { WINTER } from './worldgen.js';
+
 export const TILE = 16, COLS = 8, ROWS = 8;
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
@@ -142,6 +144,18 @@ T[52] = paint((x, y, r) => y < 4 ? jitter(rgb(170, 35, 45), r, 12) : (x === 4 ||
 
 T[53] = paint((x, y, r) => x === 12 && y > 6 && y < 10 ? rgb(240, 200, 60) : x === 0 || x === 15 || x % 5 === 0 ? rgb(90, 60, 30) : jitter(rgb(155, 110, 60), r, 10), 140);
 T[54] = paint((x, y, r) => x < 3 ? jitter(rgb(155, 110, 60), r, 10) : rgb(0, 0, 0, 0), 141);
+
+// 55, 56 — подарок: крышка и бок с лентой
+T[55] = paint((x, y, r) => (x === 7 || x === 8 || y === 7 || y === 8) ? rgb(250, 205, 60) : jitter(rgb(200, 35, 50), r, 14), 150);
+T[56] = paint((x, y, r) => (x === 7 || x === 8) ? rgb(250, 205, 60) : y < 3 ? jitter(rgb(165, 25, 40), r, 10) : jitter(rgb(200, 35, 50), r, 14), 151);
+if (WINTER) {
+  const snow = (r) => jitter(rgb(238, 244, 250), r, 16);
+  T[0] = paint((x, y, r) => snow(r), 160);
+  { const edge = rng(78); const depth = Array.from({ length: 16 }, () => 3 + Math.floor(edge() * 3));
+    T[1] = paint((x, y, r) => (y < depth[x] ? snow(r) : T[2][y * 16 + x]), 161); }
+  const leaves = T[8];
+  T[8] = paint((x, y, r) => { const p = leaves[y * 16 + x]; return p[3] && r() < 0.28 ? snow(r) : p; }, 162);
+}
 
 export function makeAtlas() {
   const c = document.createElement('canvas');
