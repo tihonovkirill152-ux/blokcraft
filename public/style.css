@@ -177,3 +177,20 @@ h3.invh { margin: 12px 0 6px; font-size: 16px; text-align: left; }
 /* список креатива: крупнее и листается пальцем по самим предметам */
 #creativeList { max-height: 45vh !important; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
 #creativeList .slot { touch-action: pan-y !important; }
+
+/* Новогодний экран входа. После праздников уберите класс "ny" у #join в index.html */
+.ny-snow, .ny-lights, .ny-hello { display: none; }
+#join.ny { background: linear-gradient(#0b1638, #27477a 70%, #dfeaf5); }
+#join.ny .join-panel { position: relative; z-index: 1; border-color: #c62f3b; box-shadow: inset 0 0 0 3px #f2f6fb, 0 8px 30px rgba(0,0,0,.6); }
+#join.ny .logo { color: #fff; text-shadow: 4px 4px 0 #a3222e, 0 0 14px #9fd4ff; }
+#join.ny .ny-hello { display: block; margin: 8px 0 12px; font-size: 17px; white-space: nowrap; font-weight: 700; color: #ffd75e; }
+#join.ny #playBtn { background: #c62f3b; }
+#join.ny .ny-lights { display: flex; justify-content: space-between; border-top: 2px solid #2f7d4a; margin-bottom: 8px; }
+.ny-lights i { width: 11px; height: 15px; border-radius: 50%; background: currentColor; color: #ff5a5a; box-shadow: 0 0 10px 2px currentColor; animation: ny-blink 1.2s infinite alternate; }
+.ny-lights i:nth-child(3n+2) { color: #ffd75e; animation-delay: .4s; }
+.ny-lights i:nth-child(3n) { color: #5ee08a; animation-delay: .8s; }
+@keyframes ny-blink { to { opacity: .35; } }
+#join.ny .ny-snow { display: block; position: absolute; inset: 0; pointer-events: none;
+  background-image: radial-gradient(circle, #fff 3px, transparent 4px), radial-gradient(circle, #fff 2px, transparent 3px), radial-gradient(circle, rgba(255,255,255,.7) 1px, transparent 2px);
+  background-size: 130px 130px, 90px 90px, 60px 60px; background-position: 10px 0, 50px 30px, 25px 15px; animation: ny-fall 9s linear infinite; }
+@keyframes ny-fall { to { background-position: 10px 390px, 50px 300px, 25px 195px; } }
