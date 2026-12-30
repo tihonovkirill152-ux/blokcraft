@@ -155,6 +155,13 @@ if (WINTER) setInterval(() => {
   }
 }, 10 * 60000).unref();
 
+// табло лидеров на площади: обновляется каждые 5 секунд
+function boardData() {
+  const top = (title, val) => ({ title, rows: Object.values(players).map((p) => [p.nick, val(p) || 0]).sort((a, b) => b[1] - a[1]).slice(0, 5) });
+  return { t: 'board', pos: [MID - 9.5, GROUND + 4, MID + 3], cols: [top('Монеты', (p) => p.coins), top('Зомби', (p) => p.stats?.zombies), top('Боссы', (p) => p.stats?.bosses)] };
+}
+setInterval(() => broadcast(boardData(), undefined, 'overworld'), 5000).unref();
+
 function buildSpawn() {
   const w = W('overworld');
   const set = (x, y, z, id) => { if (w.getBlock(x, y, z) !== id) w.setBlock(x, y, z, id); };
