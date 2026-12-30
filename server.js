@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { backupNow } from './backup.js'; // до чтения сохранений
-import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells, SEA, WINTER } from './public/js/worldgen.js';
+import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells, SEA, WINTER, BED_DIRS, isBed, bedPartner } from './public/js/worldgen.js';
 import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, registerModItems, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -160,7 +160,7 @@ function boardData() {
   const top = (title, val) => ({ title, rows: Object.values(players).map((p) => [p.nick, val(p) || 0]).sort((a, b) => b[1] - a[1]).slice(0, 5) });
   return { t: 'board', pos: [MID - 9.5, GROUND + 4, MID + 3], cols: [top('Монеты', (p) => p.coins), top('Зомби', (p) => p.stats?.zombies), top('Боссы', (p) => p.stats?.bosses)] };
 }
-setInterval(() => broadcast(boardData(), undefined, 'overworld'), 5000).unref();
+setInterval(() => { broadcast(boardData(), undefined, 'overworld'); broadcast({ t: 'time', shift: dayShift }); }, 5000).unref();
 
 function buildSpawn() {
   const w = W('overworld');
@@ -190,7 +190,7 @@ function buildSpawn() {
     }
     // номера
     for (let z = 1; z <= 5; z++) for (const x of [5, 10, 15]) for (let y = 1; y <= 4; y++) at(x, b + y, z, B.PLANKS);
-    for (const x of [6, 11]) { at(x, b + 1, 1, B.BED); at(x + 3, b + 1, 1, B.DESK); at(x + 3, b + 2, 1, B.LAMP); }
+    for (const x of [6, 11]) { at(x, b + 1, 1, B.BED_HEAD); at(x, b + 1, 2, B.BED_FOOT); at(x + 3, b + 1, 1, B.DESK); at(x + 3, b + 2, 1, B.LAMP); }
     for (const x of [4, 10, 16]) at(x, b + 4, 9, B.LAMP);
   }
   for (let x = 0; x < W0; x++) for (let z = 0; z < D; z++) at(x, 20, z, B.BRICK);
@@ -942,7 +942,8 @@ function house(ws, c, parts, reply) {
     let id = dy === 0 || dy === h - 1 ? B.PLANKS : wx && wz ? B.LOG : wx || wz ? (dy === 2 && (dx === mid || dz === mid) ? B.GLASS : B.PLANKS) : B.AIR;
     if (dz === 0 && dx === mid && (dy === 1 || dy === 2)) id = B.AIR; // двери с двух сторон
     if (dz === s - 1 && dx === mid && (dy === 1 || dy === 2)) id = B.AIR;
-    if (dy === 1 && dx === 1 && dz === 1) id = B.BED;
+    if (dy === 1 && dx === 1 && dz === 1) id = B.BED_HEAD;
+    if (dy === 1 && dx === 1 && dz === 2) id = B.BED_FOOT;
     if (dy === 1 && dx === s - 2 && dz === 1) id = B.CHEST;
     if (dy === 1 && dx === s - 2 && dz === s - 2) id = B.FURNACE;
     w.setBlock(box.x + dx, box.y + dy, box.z + dz, id);
@@ -1155,7 +1156,29 @@ function abuse(c, parts, reply) {
 
 // зомби выходят ночью в обычном мире
 let zombies = [], zid = 1, ztick = 0;
-const isNight = () => (Date.now() / 1000) % 1200 > 600;
+let dayShift = 0; // сколько секунд «проспали»
+const dayTime = () => (Date.now() / 1000 + dayShift) % 1200;
+const isNight = () => dayTime() > 600;
+// ночь пропускается, когда спит хотя бы половина игроков обычного мира
+const sleepers = () => { const all = [...clients.values()].filter((o) => o.dim === 'overworld'); return [all.filter((o) => o.sleeping).length, Math.max(1, Math.ceil(all.length / 2))]; };
+function trySleep(ws, c, m) {
+  const reply = (text) => send(ws, { t: 'chat', sys: true, kind: 'info', text });
+  if (![m.x, m.y, m.z].every(isInt) || !isBed(W(c.dim).getBlock(m.x, m.y, m.z)) || Math.hypot(m.x + 0.5 - c.pos.x, m.z + 0.5 - c.pos.z) > 8) return;
+  if (c.dim !== 'overworld') return reply('Здесь поспать не получится');
+  if (!isNight()) return reply('Спать можно только ночью');
+  c.sleeping = { x: m.x, z: m.z };
+  const [n, need] = sleepers();
+  sysChat(`🛏 ${c.rec.nick} лёг спать (${n}/${need})`, 'info');
+  if (n < need) return;
+  setTimeout(() => {
+    const [now, min] = sleepers();
+    if (now < min || !isNight()) return;
+    dayShift += 1200 - dayTime() + 1;
+    for (const [w2, o] of clients) if (o.sleeping) { o.sleeping = null; o.rec.health = MAX_HEALTH; pushHealth(o); }
+    broadcast({ t: 'time', shift: dayShift });
+    sysChat('☀️ Доброе утро!', 'info');
+  }, 3000);
+}
 function tickZombies() {
   const w = W('overworld'), near = [...clients.values()].filter((c) => c.dim === 'overworld' && c.rec.health > 0 && !c.rec.creative);
   if (!isNight()) zombies = zombies.filter((z) => z.boss);
@@ -1923,11 +1946,13 @@ wss.on('connection', (ws) => {
         p.y = Math.max(-50, Math.min(HEIGHT + 100, num(m.y)));
         p.z = Math.max(c.dim === 'overworld' ? -xLimit : -5, Math.min(xLimit + (c.dim === 'overworld' ? 0 : 5), num(m.z)));
         p.ry = num(m.ry); p.rx = num(m.rx);
+        if (c.sleeping && Math.hypot(p.x - c.sleeping.x - 0.5, p.z - c.sleeping.z - 0.5) > 1.7) c.sleeping = null;
         p.moving = !!m.mv; p.fly = !!m.fl;
         c.dirty = true;
         tickSurvival(c);
         break;
       }
+      case 'sleep': trySleep(ws, c, m); break;
       case 'break': {
         const { x, y, z } = m;
         if (![x, y, z].every(isInt)) return;
@@ -1953,6 +1978,11 @@ wss.on('connection', (ws) => {
         }
         w.setBlock(x, y, z, nb);
         broadcast({ t: 'block', dim: c.dim, x, y, z, id: nb }, null, c.dim);
+        const other = bedPartner(id, x, y, z); // вторая половина кровати исчезает вместе с первой
+        if (other && w.getBlock(other.x, other.y, other.z) === other.id) {
+          w.setBlock(other.x, other.y, other.z, B.AIR);
+          broadcast({ t: 'block', dim: c.dim, x: other.x, y: other.y, z: other.z, id: B.AIR }, null, c.dim);
+        }
         if (id === B.OBSIDIAN || id === B.PORTAL) extinguishBroken(w, c.dim, x, y, z);
         if (!c.rec.creative) {
           let drop = dropFor(id, tool, false);
@@ -1977,13 +2007,29 @@ wss.on('connection', (ws) => {
         const near = Math.hypot(x + 0.5 - c.pos.x, y + 0.5 - (c.pos.y + 1.6), z + 0.5 - c.pos.z) < 10;
         const inside = worldContains(c.dim, x, z) && y >= 0 && y < HEIGHT;
         if (!inside || !near || !PLACEABLE.includes(id) || (cur !== B.AIR && cur !== B.WATER && cur !== B.LAVA && cur !== B.PORTAL)) return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur });
+        let head = null;
+        if (id === B.BED) {
+          const dir = [0, 1, 2, 3].includes(m.dir) ? m.dir : 0, [dx, dz] = BED_DIRS[dir];
+          head = { x: x + dx, y, z: z + dz, id: B.BED_HEAD + dir, foot: B.BED_FOOT + dir };
+          const there = w.getBlock(head.x, y, head.z);
+          if ((there !== B.AIR && there !== B.WATER) || !worldContains(c.dim, head.x, head.z) || protectedFrom(c.key, c.dim, head.x, y, head.z)) {
+            pushInv(ws, c.rec);
+            send(ws, { t: 'block', dim: c.dim, x: head.x, y, z: head.z, id: there });
+            return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur });
+          }
+        }
         if (!c.rec.creative) {
           if (countOf(c.rec.inventory, id) < 1) { pushInv(ws, c.rec); return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur }); }
           addInv(c.rec, id, -1);
           pushInv(ws, c.rec);
         }
-        w.setBlock(x, y, z, id);
-        broadcast({ t: 'block', dim: c.dim, x, y, z, id }, null, c.dim);
+        const placed = head ? head.foot : id;
+        w.setBlock(x, y, z, placed);
+        broadcast({ t: 'block', dim: c.dim, x, y, z, id: placed }, null, c.dim);
+        if (head) {
+          w.setBlock(head.x, y, head.z, head.id);
+          broadcast({ t: 'block', dim: c.dim, x: head.x, y, z: head.z, id: head.id }, null, c.dim);
+        }
         break;
       }
       case 'use': {
