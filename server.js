@@ -272,6 +272,7 @@ function saveAll() {
 function ensureInv(rec) {
   rec.inventory = migrateInv(rec.inventory);
   if (rec.health == null || !Number.isFinite(rec.health)) rec.health = MAX_HEALTH;
+  if (!Number.isFinite(rec.food)) rec.food = 20;
   if (rec.sel == null) rec.sel = 0;
   if (rec.cursor === undefined) rec.cursor = null;
   rec.workOpen = !!rec.workOpen;
@@ -295,6 +296,7 @@ function armorIds(rec) {
 function publicState(rec) {
   ensureInv(rec);
   return {
+    food: rec.food,
     nick: rec.nick, coins: rec.coins, admin: rec.admin, owner: !!rec.owner,
     creative: rec.creative, flight: rec.flight,
     inventory: countsOf(rec.inventory), bag: rec.inventory, cursor: rec.cursor,
@@ -526,7 +528,7 @@ function attackPlayer(ws, c, w) {
   if (targetWs) send(targetWs, { t: 'chat', sys: true, kind: 'error', text: `Вас атаковал игрок ${c.rec.nick}` });
 }
 function respawnPlayer(c, cause) {
-  c.rec.health = MAX_HEALTH;
+  c.rec.health = MAX_HEALTH; c.rec.food = 20; pushState(c.key);
   const reason = cause ? ` (${cause})` : '';
   sysChat(`${c.rec.nick} погиб(ла)${reason} и появился(ась) на точке возрождения`, 'info');
   const pos = spawnPoint('overworld');
@@ -1122,7 +1124,7 @@ function eat(ws, c, reply) {
   const item = c.rec.inventory.hotbar[c.rec.sel | 0];
   const FOOD = { ...NEW_FOOD, 231: 4, 232: 8, 250: 3, 251: 9, 252: 10, 253: 12, 254: 2, 255: 7, 256: 4, 257: 5 };
   if (!item || !FOOD[item.id]) return;
-  if (c.rec.health >= MAX_HEALTH) return reply('Вы не голодны');
+  c.rec.food = Math.min(20, c.rec.food + FOOD[item.id]);
   c.rec.health = Math.min(MAX_HEALTH, c.rec.health + FOOD[item.id]);
   if (!c.rec.creative) takeFromInv(c.rec.inventory, item.id, 1);
   pushInv(ws, c.rec); pushState(c.key); scheduleSave();
@@ -1382,6 +1384,7 @@ function drink(ws, c, reply) {
   const item = c.rec.inventory.hotbar[c.rec.sel | 0], p = item && POTIONS[item.id];
   if (item && DRINKS[item.id]) {
     c.rec.health = Math.min(MAX_HEALTH, c.rec.health + DRINKS[item.id]);
+    c.rec.food = Math.min(20, c.rec.food + 1);
     if (!c.rec.creative) takeFromInv(c.rec.inventory, item.id, 1);
     pushInv(ws, c.rec); pushState(c.key); scheduleSave(); return reply(`Выпито: ${itemName(item.id)}`);
   }
@@ -1775,6 +1778,24 @@ setInterval(() => { // убрать вещи со сломанных столо�
   if (changed) savePlates();
   for (const dim of new Set([...clients.values()].map((c) => c.dim))) sendPlates(dim);
 }, 1000);
+
+// ----- голод: в выживании убывает на 1 каждые 30 секунд -----
+let hungerTick = 0;
+setInterval(() => {
+  hungerTick++;
+  for (const c of clients.values()) {
+    const rec = c.rec;
+    if (rec.creative || rec.health <= 0) continue;
+    ensureInv(rec);
+    const food = rec.food, health = rec.health;
+    if (hungerTick % 15 === 0) rec.food = Math.max(0, rec.food - 1);
+    if (hungerTick % 2 === 0) { // раз в 4 секунды
+      if (rec.food >= 18 && rec.health < MAX_HEALTH) rec.health++;
+      else if (rec.food === 0 && rec.health > 6) rec.health--; // голод не убивает
+    }
+    if (rec.food !== food || rec.health !== health) { pushState(c.key); scheduleSave(); }
+  }
+}, 2000);
 
 const clansFile = path.join(path.dirname(PLAYERS_FILE), 'clans.json');
 const clans = readJSON(clansFile, {}) || {};
