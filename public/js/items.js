@@ -118,7 +118,8 @@ for (const row of ARMOR_IDS) {
 
 export const TOOLS = Object.keys(ITEMS).map(Number).filter((id) => ITEMS[id].tool);
 Object.assign(ITEMS, { 285: { name: 'Ведро' }, 286: { name: 'Ведро воды', unstack: true }, 287: { name: 'Ведро лавы', unstack: true }, 288: { name: 'Топорик выделения', unstack: true } });
-Object.assign(ITEMS, { 283: { name: 'Ключ от машины', unstack: true }, 284: { name: 'Ключ от двери', unstack: true } });
+Object.assign(ITEMS, { 238: { name: 'Мотоцикл' }, 239: { name: 'Снегоход' }, 258: { name: 'Лодка' }, 259: { name: 'Вертолёт' } });
+Object.assign(ITEMS, { 283: { name: 'Ключ от транспорта', unstack: true }, 284: { name: 'Ключ от двери', unstack: true } });
 Object.assign(ITEMS, { 262: { name: 'Военный шлем', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][0], armorSlot: 0, points: 3, dur: 500, color: '#4b5320', unstack: true }, 263: { name: 'Военный жилет', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][1], armorSlot: 1, points: 8, dur: 500, color: '#4b5320', unstack: true }, 264: { name: 'Военные штаны', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][2], armorSlot: 2, points: 6, dur: 500, color: '#4b5320', unstack: true }, 265: { name: 'Военные берцы', armor: ['Шлем', 'Нагрудник', 'Поножи', 'Ботинки'][3], armorSlot: 3, points: 3, dur: 500, color: '#4b5320', unstack: true }, 266: { name: 'Нож', weapon: 'melee', damage: 12, range: 3.5, unstack: true }, 267: { name: 'Нож-бабочка', weapon: 'melee', damage: 16, range: 3.5, unstack: true }, 268: { name: 'Керамбит', weapon: 'melee', damage: 20, range: 3.5, unstack: true }, 270: { name: 'Зелье силы 1' }, 271: { name: 'Зелье силы 2' }, 272: { name: 'Зелье силы 3' }, 273: { name: 'Зелье силы 4' }, 274: { name: 'Зелье силы 5' }, 275: { name: 'Зелье невидимости 1:00' }, 276: { name: 'Зелье невидимости 5:00' }, 277: { name: 'Зелье невидимости 10:00' }, 278: { name: 'Зелье скорости 2:00' }, 279: { name: 'Зелье скорости 5:00' }, 280: { name: 'Зелье скорости 20:00' }, 281: { name: 'Зелье регенерации 2:00' }, 282: { name: 'Зелье защиты 5:00' }, });
 export const ARMORS = Object.keys(ITEMS).map(Number).filter((id) => ITEMS[id].armor);
 export const isTool = (id) => !!(ITEMS[id] && ITEMS[id].tool);
@@ -141,7 +142,7 @@ export const GIVEABLE = [
   262, 263, 264, 265, 266, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282,
   246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257,
   240, 241, 242, 243, 244, 245,
-  I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
+  I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 238, 239, 258, 259, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP,
   I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD,
   I.STONE_PICK, I.STONE_AXE, I.STONE_SHOVEL, I.STONE_SWORD,
   I.IRON_PICK, I.IRON_AXE, I.IRON_SHOVEL, I.IRON_SWORD,
@@ -699,7 +700,7 @@ export const CREATIVE_TABS = [
   { id: 'food', name: 'Еда', ids: [231, 232, 250, 251, 252, 253, 254, 255, 256, 257] },
   { id: 'potions', name: 'Зелья', ids: [270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282] },
   { id: 'ench', name: 'Чары', ids: [240, 241, 242, 243, 244, 245] },
-  { id: 'items', name: 'Предметы', ids: [285, 286, 287, I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
+  { id: 'items', name: 'Предметы', ids: [285, 286, 287, I.BULLET, 226, 227, 228, 229, 230, 231, 232, 233, 238, 239, 258, 259, 234, 235, 236, 237, I.EGG_PIG, I.EGG_COW, I.EGG_SHEEP, I.STICK, I.FLINT, I.FLINT_STEEL, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.NETHERITE_SCRAP, I.NETHERITE_INGOT] },
 ];
 
 export function registerModItems(definitions) {

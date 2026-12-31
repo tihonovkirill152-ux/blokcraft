@@ -358,7 +358,7 @@ function blockGeometry(id) {
 // ======================= Игрок и физика =======================
 const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false, flying: false, sprint: false, sneak: false, inWater: false };
 let PW = 0.3, PH = 1.8, mySize = 1;
-const canFly = () => !!(me && me.flight);
+const canFly = () => !!(me && me.flight) || (ride?.kind === 4 && !ride.passenger);
 const creative = () => !!(me && me.creative);
 
 function solidAt(x, y, z) {
@@ -418,8 +418,8 @@ function physics(dt) {
   const fluidSamples = [0.2, 0.9, 1.6].map((y) => getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + y), Math.floor(P.pos.z)));
   P.inWater = fluidSamples.includes(B.WATER) || fluidSamples.includes(B.LAVA);
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
-  if (P.inWater && !P.flying) speed *= 0.55;
-  else if (driving && !P.flying) speed *= 2.8; // машина
+  if (ride && !ride.passenger) speed *= ride.kind === 3 ? (P.inWater ? 2.6 : 0.5) : [2.8, 3.6, 3.2, 1, P.flying ? 1.1 : 0.4][ride.kind];
+  else if (P.inWater && !P.flying) speed *= 0.55;
   if (Date.now() < fastUntil) speed *= 1.5; // зелье скорости
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
   let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
@@ -429,9 +429,13 @@ function physics(dt) {
   P.vel.x += (tx - P.vel.x) * Math.min(1, accel * dt);
   P.vel.z += (tz - P.vel.z) * Math.min(1, accel * dt);
   const jump = keys.Space || touchState.jump;
+  if (ride?.kind === 4 && !ride.passenger && jump) P.flying = true;
   if (P.flying) {
     const ty = (jump ? 8 : 0) - (P.sneak ? 8 : 0);
     P.vel.y += (ty - P.vel.y) * Math.min(1, 10 * dt);
+  } else if (P.inWater && ride?.kind === 3) { // лодка держится на воде
+    const above = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.6), Math.floor(P.pos.z)) === B.WATER;
+    P.vel.y = above ? 3 : 0;
   } else if (P.inWater) {
     P.vel.y *= 1 - Math.min(1, 2 * dt);
     if (P.sneak) P.vel.y -= 10 * dt;
@@ -1150,38 +1154,59 @@ function carControls(show, near) {
     make(drive, '⏬', 'left:40px;bottom:24px', () => { pedal.gas = -1; }, () => { pedal.gas = 0; });
     make(drive, '⬅️', 'right:130px;bottom:40px', () => { pedal.turn = -1; }, () => { pedal.turn = 0; });
     make(drive, '➡️', 'right:30px;bottom:40px', () => { pedal.turn = 1; }, () => { pedal.turn = 0; });
+    const up = make(drive, '🔼', 'right:30px;bottom:230px', () => { touchState.jump = true; }, () => { touchState.jump = false; });
+    const down = make(drive, '🔽', 'right:130px;bottom:230px', () => { touchState.down = true; }, () => { touchState.down = false; });
+    up.className = down.className = 'heli';
     make(box, '🔑', 'right:80px;bottom:140px', () => send({ t: 'chat', text: '/car exit' })).id = 'carExit';
     make(box, '🚗', 'left:50%;top:80px', () => send({ t: 'chat', text: '/car sit' })).id = 'carSit';
     document.body.appendChild(box);
   }
   const driver = show && !show.passenger;
   $('carDrive').style.display = driver ? '' : 'none';
+  for (const b of document.querySelectorAll('#carPad .heli')) b.style.display = driver && show.kind === 4 ? '' : 'none';
+  if (!show && ride?.kind === 4) touchState.jump = touchState.down = false;
   $('carExit').style.display = show ? '' : 'none';
   $('carSit').style.display = !show && near ? '' : 'none';
   // пока в машине, прячем обычный джойстик и кнопки
   for (const id of ['joy', 'touchBtns']) $(id).style.visibility = show ? 'hidden' : '';
   if (!driver) pedal.gas = pedal.turn = 0;
 }
+// модели транспорта из коробок: [ширина, высота, длина, цвет, x, y, z]; перед — в сторону -z
+const wheel = (x, z, s = 0.8) => [0.35, s, s, 0x151515, x, s / 2, z];
+const VEHICLES = [
+  [[2.3, 0.6, 4, 0xd62828, 0, 0.75, 0], [2.05, 0.7, 2.1, 0x9ad4f5, 0, 1.4, 0.35], [2.1, 0.12, 2.15, 0xa81e1e, 0, 1.8, 0.35], wheel(-1.15, -1.3), wheel(1.15, -1.3), wheel(-1.15, 1.3), wheel(1.15, 1.3), [0.4, 0.2, 0.05, 0xfff2a8, -0.7, 0.8, -2.02], [0.4, 0.2, 0.05, 0xfff2a8, 0.7, 0.8, -2.02]],
+  [wheel(0, -0.9, 0.9), wheel(0, 0.9, 0.9), [0.45, 0.4, 1.5, 0x1f6fd0, 0, 0.75, 0], [0.4, 0.18, 0.8, 0x202020, 0, 1.03, 0.35], [0.14, 0.7, 0.14, 0x999999, 0, 1.05, -0.75], [0.9, 0.1, 0.1, 0x333333, 0, 1.42, -0.7], [0.25, 0.2, 0.1, 0xfff2a8, 0, 1.15, -0.9], [0.15, 0.15, 0.7, 0x888888, 0.3, 0.5, 0.8]],
+  [[1.1, 0.5, 2.2, 0xf08a24, 0, 0.65, 0], [0.9, 0.35, 0.8, 0xc96a10, 0, 1.05, -0.55], [0.8, 0.45, 0.08, 0x9ad4f5, 0, 1.45, -0.6], [0.6, 0.18, 1, 0x202020, 0, 0.99, 0.5], [0.8, 0.35, 1.6, 0x151515, 0, 0.2, 0.5], [0.18, 0.12, 1.3, 0x777777, -0.6, 0.08, -0.9], [0.18, 0.12, 1.3, 0x777777, 0.6, 0.08, -0.9]],
+  [[1.6, 0.25, 3, 0x8a5a2b, 0, 0.3, 0], [0.2, 0.55, 3, 0xa66f38, -0.9, 0.6, 0], [0.2, 0.55, 3, 0xa66f38, 0.9, 0.6, 0], [2, 0.55, 0.2, 0xa66f38, 0, 0.6, 1.55], [1.3, 0.55, 0.4, 0xa66f38, 0, 0.6, -1.65], [0.6, 0.55, 0.4, 0xa66f38, 0, 0.6, -2], [1.6, 0.12, 0.45, 0x6d451f, 0, 0.6, 0.5]],
+  [[1.8, 1.4, 2.6, 0x2f9e5b, 0, 1.3, 0], [1.6, 0.8, 0.5, 0x9ad4f5, 0, 1.45, -1.45], [0.35, 0.35, 2.4, 0x247a46, 0, 1.55, 2.4], [0.1, 1, 0.3, 0x333333, 0.25, 1.75, 3.5], [0.25, 0.5, 0.25, 0x333333, 0, 2.2, 0], [0.12, 0.12, 2.6, 0x333333, -0.9, 0.1, 0], [0.12, 0.12, 2.6, 0x333333, 0.9, 0.1, 0], [0.12, 0.5, 0.12, 0x333333, -0.9, 0.4, -0.6], [0.12, 0.5, 0.12, 0x333333, 0.9, 0.4, -0.6], [0.12, 0.5, 0.12, 0x333333, -0.9, 0.4, 0.6], [0.12, 0.5, 0.12, 0x333333, 0.9, 0.4, 0.6]],
+];
+const SEATS = [[[0.5, -0.3], [-0.5, 0.8], [0.5, 0.8]], [[0, 0.7]], [[0, 0.7]], [[-0.4, 0.8], [0.4, 0.8]], [[0.5, -0.4], [-0.5, 0.7], [0.5, 0.7]]];
+const PASSENGERS = [3, 1, 1, 2, 3];
+function vehicleModel(kind) {
+  const g = new THREE.Group();
+  const box = (parent, [w, h, d, color, x, y, z]) => { const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); part.position.set(x, y, z); parent.add(part); };
+  for (const part of VEHICLES[kind]) box(g, part);
+  if (kind === 4) { // винт
+    const rotor = new THREE.Group(); rotor.position.y = 2.5; g.add(rotor); g.userData.rotor = rotor;
+    box(rotor, [5, 0.06, 0.3, 0x222222, 0, 0, 0]); box(rotor, [0.3, 0.06, 5, 0x222222, 0, 0, 0]);
+  }
+  return g;
+}
 function drawCars(list) {
   const alive = new Set();
   let mine = null, near = false;
-  for (const [id, dim, x, y, z, ry, driver, riders] of list) {
+  for (const [id, dim, x, y, z, ry, driver, riders, kind = 0] of list) {
     alive.add(id);
     let g = carMeshes.get(id);
-    if (!g) {
-      g = new THREE.Group();
-      for (const [w, h, d, color, px, py, pz] of [[2.3, 0.6, 4, 0xd62828, 0, 0.75, 0], [2.05, 0.7, 2.1, 0x9ad4f5, 0, 1.4, 0.35], [2.1, 0.12, 2.15, 0xa81e1e, 0, 1.8, 0.35], ...[[-1.15, -1.3], [1.15, -1.3], [-1.15, 1.3], [1.15, 1.3]].map(([a, b]) => [0.35, 0.8, 0.8, 0x151515, a, 0.4, b]), [0.4, 0.2, 0.05, 0xfff2a8, -0.7, 0.8, -2.02], [0.4, 0.2, 0.05, 0xfff2a8, 0.7, 0.8, -2.02]]) {
-        const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); part.position.set(px, py, pz); g.add(part);
-      }
-      scene.add(g); carMeshes.set(id, g);
-    }
+    if (!g) { g = vehicleModel(kind); scene.add(g); carMeshes.set(id, g); }
+    if (g.userData.rotor && driver) g.userData.rotor.rotation.y += 1.1;
     const seat = riders.indexOf(myId), inside = driver === myId || seat >= 0;
     g.visible = dim === currentDim && !inside; // свою изнутри не рисуем, чтобы не закрывала обзор
     g.position.set(x, y, z); g.rotation.y = ry;
     if (inside) {
-      const [sx, sz] = [[0.5, -0.3], [-0.5, 0.8], [0.5, 0.8]][seat] || [0, 0];
-      mine = { passenger: seat >= 0, x: x + sx * Math.cos(ry) + sz * Math.sin(ry), y, z: z - sx * Math.sin(ry) + sz * Math.cos(ry) };
-    } else if (dim === currentDim && Math.hypot(x - P.pos.x, z - P.pos.z) < 5 && riders.length < 3) near = true;
+      const [sx, sz] = SEATS[kind][seat] || [0, 0];
+      mine = { kind, passenger: seat >= 0, x: x + sx * Math.cos(ry) + sz * Math.sin(ry), y, z: z - sx * Math.sin(ry) + sz * Math.cos(ry) };
+    } else if (dim === currentDim && Math.hypot(x - P.pos.x, z - P.pos.z) < 5 && riders.length < PASSENGERS[kind]) near = true;
   }
   for (const [id, g] of carMeshes) if (!alive.has(id)) { scene.remove(g); carMeshes.delete(id); }
   if (!!mine !== !!ride) toast(mine ? (mine.passenger ? 'Вы пассажир' : 'Вы за рулём') : 'Вы вышли из машины');
@@ -1401,7 +1426,7 @@ function doPlace(t) {
   if (held >= 270 && held <= 282) { send({ t: 'chat', text: '/drink' }); placeCooldown = 0.9; return; }
   if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
   if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
-  if (held === 233 || held === 283) { send({ t: 'chat', text: held === 233 ? '/car place' : '/car use' }); placeCooldown = 0.8; return; }
+  if ([233, 238, 239, 258, 259, 283].includes(held)) { send({ t: 'chat', text: held === 283 ? '/car use' : '/car place' }); placeCooldown = 0.8; return; }
   if (t.id === B.DOOR || t.id === B.DOOR_OPEN) { send({ t: 'chat', text: `/door use ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
   if (held === B.DOOR) { send({ t: 'chat', text: `/door place ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }

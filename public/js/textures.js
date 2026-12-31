@@ -259,6 +259,14 @@ export function toolIcon(id) {
   else if (id === 231) { for (let y = 5; y < 12; y++) for (let x = 2; x < 14; x++) if (!((x < 3 || x > 12) && (y < 6 || y > 10))) px(ctx, x, y, y < 8 ? [205, 140, 60] : [235, 190, 110]); }
   else if (id === 232) { for (let y = 3; y < 11; y++) for (let x = 6; x < 13; x++) px(ctx, x, y, [150, 75, 35]); for (let i = 2; i < 7; i++) px(ctx, i, 15 - i, [240, 235, 220]); }
   else if (id === 233) { for (let y = 6; y < 11; y++) for (let x = 1; x < 15; x++) px(ctx, x, y, [210, 40, 40]); for (let y = 3; y < 6; y++) for (let x = 4; x < 12; x++) px(ctx, x, y, [150, 210, 240]); for (const x of [3, 4, 11, 12]) for (const y of [11, 12]) px(ctx, x, y, [30, 30, 30]); }
+  else if ([238, 239, 258, 259].includes(id)) {
+    const box = (x0, y0, x1, y1, c) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) px(ctx, x, y, c); };
+    const dark = [30, 30, 30];
+    if (id === 238) { box(2, 10, 5, 13, dark); box(11, 10, 14, 13, dark); box(4, 8, 12, 10, [31, 111, 208]); box(8, 6, 12, 7, dark); box(3, 5, 4, 9, [160, 160, 160]); box(1, 4, 5, 4, dark); }
+    if (id === 239) { box(3, 8, 13, 11, [240, 138, 36]); box(4, 6, 6, 7, [154, 212, 245]); box(8, 6, 12, 7, dark); box(6, 12, 13, 13, dark); box(1, 14, 7, 14, [150, 150, 150]); }
+    if (id === 258) { box(1, 8, 14, 9, [166, 111, 56]); box(2, 10, 13, 11, [138, 90, 43]); box(4, 12, 11, 12, [109, 69, 31]); box(0, 13, 15, 14, [60, 130, 220]); }
+    if (id === 259) { box(1, 2, 14, 2, dark); box(7, 3, 8, 5, dark); box(3, 6, 10, 11, [47, 158, 91]); box(3, 7, 5, 9, [154, 212, 245]); box(11, 7, 14, 8, [36, 122, 70]); box(14, 5, 14, 10, dark); box(2, 13, 11, 13, dark); }
+  }
   else if (id === 234) { for (let y = 1; y < 15; y++) for (let x = 4; x < 12; x++) px(ctx, x, y, y < 2 || y > 12 || x === 4 || x === 11 ? [30, 30, 35] : [70, 160, 240]); for (const y of [4, 7]) for (const x of [6, 9]) px(ctx, x, y, y === 4 ? [255, 200, 40] : [80, 210, 100]); px(ctx, 7, 13, [200, 200, 200]); }
   else if (id >= 235 && id <= 237) { const c = id === 235 ? [72, 76, 80] : id === 236 ? [128, 24, 48] : [90, 90, 100], w = id === 237 ? 2 : 4;
     for (let y = 1; y < 15; y++) for (let x = w; x < 16 - w; x++) px(ctx, x, y, y < 3 || y > 12 || x === w || x === 15 - w ? c : [70, 160, 240]); px(ctx, 7, 2, [20, 20, 20]); }
