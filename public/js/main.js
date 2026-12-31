@@ -1718,16 +1718,44 @@ function renderCreative() {
   // самое нужное — в начале вкладки, без поиска и прокрутки
   if (!q && tab.id === 'blocks') ids = [...new Set([B.CRAFTING_TABLE, B.FURNACE, B.ENCHANT, B.CHEST, B.DOOR, ...ids])];
   if (!q && tab.id === 'tools') ids = [...new Set([...Object.keys(ITEMS).map(Number).filter((i) => ITEMS[i].weapon), 249, ...ids])];
+  // похожие предметы сложены в одну ячейку с «+»; нажатие раскрывает всю группу
+  const groups = new Map();
   for (const id of ids) {
-    const st = stack(id, 1);
-    const d = makeSlot(st, {}, () => {});
+    const key = (!q && groupKey(id)) || id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(id);
+  }
+  const give = (id) => {
+    const d = makeSlot(stack(id, 1), {}, () => {});
     d.onclick = () => { // берём по отпусканию, чтобы пальцем можно было листать
       send({ t: 'invCreative', id, button: 0 });
       cursor = stack(id, maxStack(id));
       renderCursor();
     };
-    list.appendChild(d);
+    return d;
+  };
+  for (const [key, members] of groups) {
+    if (members.length < 2) { list.appendChild(give(members[0])); continue; }
+    const open = openGroups.has(key);
+    const head = makeSlot(stack(members[0], 1), {}, () => {});
+    head.dataset.group = key;
+    head.style.background = open ? '#5a9e4b' : '#a8a8a8';
+    const mark = document.createElement('b');
+    mark.textContent = open ? '−' : '+';
+    mark.style.cssText = 'position:absolute;right:1px;bottom:-3px;font-size:20px;line-height:20px;color:#fff;text-shadow:1px 1px 0 #000,-1px -1px 0 #000;pointer-events:none';
+    head.appendChild(mark);
+    head.onclick = () => { if (open) openGroups.delete(key); else openGroups.add(key); renderCreative(); };
+    list.appendChild(head);
+    if (open) for (const id of members) { const d = give(id); d.style.background = '#b9d4a8'; list.appendChild(d); }
   }
+}
+// к какой группе относится предмет (по названию или слоту брони)
+const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары'];
+const openGroups = new Set();
+function groupKey(id) {
+  if (ITEMS[id]?.armorSlot != null) return 'armor' + ITEMS[id].armorSlot;
+  const words = itemName(id).toLowerCase().split(/[^а-яёa-z]+/);
+  return GROUP_WORDS.find((w) => words.includes(w)) || null;
 }
 function renderInventory() {
   $('invTitle').textContent = workOpen ? 'Верстак' : (creative() ? 'Инвентарь — креатив' : 'Инвентарь');
