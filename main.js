@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE } from './worldgen.js';
+import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE, WINTER, BED_DIRS, isBed, bedPartner } from './worldgen.js';
 import { makeAtlas, blockIcon, crackTextures, COLS, ROWS, toolIcon } from './textures.js';
-import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, armorSpeedBonus, registerModItems, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
+import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, armorSpeedBonus, registerModItems, NEW_FOOD, DRINKS, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
 
 const modsResponse = await fetch('/mods.json');
 if (!modsResponse.ok) throw new Error(`Не удалось загрузить mods.json (${modsResponse.status})`);
@@ -88,6 +88,108 @@ const matWater = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, t
   scene.userData.cloudMesh = clouds;
 }
 
+// ======================= Вид от 3 лица =======================
+let view = 0, camBack = 0, selfAv = null, selfLook = ''; // 0 — из глаз, 1 — сзади, 2 — спереди
+const eyePos = new THREE.Vector3();
+const viewBtn = document.createElement('button');
+viewBtn.id = 'viewBtn'; viewBtn.textContent = '👁'; viewBtn.title = 'Сменить вид';
+viewBtn.style.cssText = 'position:fixed;top:8px;left:calc(55% + 62px);z-index:50;font-size:22px;padding:8px 12px;display:none';
+viewBtn.onclick = () => { view = (view + 1) % 3; viewBtn.blur(); };
+document.body.appendChild(viewBtn);
+function updateView(dt) {
+  viewBtn.style.display = window.__game?.ready && !uiOpen ? '' : 'none';
+  if ($('playersBtn')) $('playersBtn').style.display = viewBtn.style.display; // не закрывает инвентарь
+  // руку от первого лица рисуем на отдельном слое, чтобы прятать её целиком
+  for (const part of camera.children) part.traverse((o) => o.layers.set(1));
+  if (view) camera.layers.disable(1); else camera.layers.enable(1);
+  if (!view) { camBack = 0; if (selfAv) selfAv.group.visible = false; return; }
+  const skinData = localStorage.getItem('bc_skin') || '';
+  if (!selfAv) { selfAv = makeAvatar({ nick: me?.nick || '', armor: [0, 0, 0, 0] }); selfAv.label.visible = false; selfLook = ''; }
+  const armor = bag.armor.map((st) => st?.id || 0);
+  const look = skinData + armor.join();
+  if (look !== selfLook) { selfLook = look; applyAvatarArmor(selfAv, armor); if (skinData) applySkin(null, selfAv, skinData); }
+  const g = selfAv.group;
+  g.visible = true; g.scale.setScalar(mySize);
+  g.position.set(P.pos.x, P.pos.y, P.pos.z); g.rotation.y = P.yaw;
+  selfAv.head.rotation.x = P.pitch;
+  const speed = Math.hypot(P.vel.x, P.vel.z);
+  selfAv.phase = speed > 0.5 ? selfAv.phase + dt * speed * 2 : 0;
+  const step = Math.sin(selfAv.phase) * 0.7;
+  selfAv.legL.rotation.x = step; selfAv.legR.rotation.x = -step; selfAv.armL.rotation.x = -step; selfAv.armR.rotation.x = step;
+  if (meal) mealArm(selfAv, meal.t, meal.kind);
+  // камера отъезжает, пока не упрётся в блок
+  const dir = new THREE.Vector3(0, 0, view === 1 ? 1 : -1).applyEuler(camera.rotation);
+  const at = eyePos.clone();
+  camBack = 0;
+  while (camBack < 4 * mySize + 0.5) {
+    const next = at.clone().addScaledVector(dir, 0.15);
+    if (solidAt(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) break;
+    at.copy(next); camBack += 0.15;
+  }
+  camera.position.copy(at);
+  if (view === 2) camera.rotation.set(-P.pitch, P.yaw + Math.PI, 0);
+}
+
+// ======================= Снегопад =======================
+const SNOW_BOX = 40, SNOW_TOP = 24;
+let snowfall = null;
+if (WINTER) {
+  const count = matchMedia('(pointer: coarse)').matches ? 700 : 1600;
+  const pos = new Float32Array(count * 3);
+  for (let i = 0; i < pos.length; i += 3) { pos[i] = Math.random() * SNOW_BOX; pos[i + 1] = Math.random() * SNOW_TOP; pos[i + 2] = Math.random() * SNOW_BOX; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  snowfall = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.12, transparent: true, opacity: 0.9, depthWrite: false }));
+  snowfall.frustumCulled = false;
+  scene.add(snowfall);
+}
+// снежинки живут в кубе вокруг игрока; под крышей и в других измерениях снега нет
+function updateSnow(dt) {
+  if (!snowfall) return;
+  const px = Math.floor(P.pos.x), pz = Math.floor(P.pos.z);
+  let roof = false;
+  for (let y = Math.floor(P.pos.y) + 2; y < HEIGHT && !roof; y++) roof = BLOCKS[getBlock(px, y, pz)].solid && getBlock(px, y, pz) !== B.LEAVES;
+  snowfall.visible = currentDim === 'overworld' && !roof;
+  if (!snowfall.visible) return;
+  const a = snowfall.geometry.attributes.position, p = a.array;
+  const wrap = (v, from, size) => from + ((((v - from) % size) + size) % size);
+  for (let i = 0; i < p.length; i += 3) {
+    p[i] = wrap(p[i] + Math.sin(p[i + 1] + i) * dt * 0.4, P.pos.x - SNOW_BOX / 2, SNOW_BOX);
+    p[i + 1] = wrap(p[i + 1] - dt * (1.5 + (i % 7) * 0.15), P.pos.y - 6, SNOW_TOP);
+    p[i + 2] = wrap(p[i + 2], P.pos.z - SNOW_BOX / 2, SNOW_BOX);
+  }
+  a.needsUpdate = true;
+}
+
+// ======================= Табло лидеров =======================
+let board = null, boardText = '';
+function drawBoard(m) {
+  if (!board) {
+    const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 512;
+    const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.5), new THREE.MeshBasicMaterial({ map, side: THREE.FrontSide }));
+    mesh.position.set(...m.pos); mesh.rotation.y = 1.27; // лицом к точке появления
+    scene.add(mesh);
+    board = { canvas, map, mesh };
+  }
+  board.mesh.visible = currentDim === 'overworld';
+  const text = JSON.stringify(m.cols);
+  if (text === boardText) return;
+  boardText = text;
+  const g = board.canvas.getContext('2d');
+  g.fillStyle = '#14213d'; g.fillRect(0, 0, 1024, 512);
+  g.strokeStyle = '#ffc93c'; g.lineWidth = 14; g.strokeRect(7, 7, 1010, 498);
+  g.textAlign = 'center'; g.fillStyle = '#ffc93c'; g.font = 'bold 56px sans-serif';
+  g.fillText('ЛУЧШИЕ ИГРОКИ', 512, 78);
+  m.cols.forEach((col, i) => {
+    const x = 182 + i * 330;
+    g.fillStyle = '#7fd8ff'; g.font = 'bold 42px sans-serif'; g.fillText(col.title, x, 155);
+    g.fillStyle = '#fff'; g.font = '34px sans-serif';
+    col.rows.forEach(([nick, v], n) => g.fillText(`${n + 1}. ${nick} — ${v}`, x, 225 + n * 60, 310));
+  });
+  board.map.needsUpdate = true;
+}
+
 // ======================= Мир =======================
 const ci = (cx, cz) => `${cx},${cz}`;
 const outsideWorld = (x, z) => currentDim === 'overworld'
@@ -137,6 +239,35 @@ function tileUV(tile, u, v) {
   return [(col + (u ? 1 - EPS : EPS)) / COLS, 1 - (row + (v ? EPS : 1 - EPS)) / ROWS];
 }
 
+// коробка внутри блока (координаты 0..1)
+function addBox(T, x, y, z, a, b, tile) {
+  for (const f of FACES) {
+    const base = T.pos.length / 3;
+    for (const [px, py, pz, u, v] of f.c) {
+      T.pos.push(x + (px ? b[0] : a[0]), y + (py ? b[1] : a[1]), z + (pz ? b[2] : a[2]));
+      T.uv.push(...tileUV(tile, u, v));
+      T.col.push(f.shade, f.shade, f.shade);
+    }
+    T.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+  }
+}
+function addBed(T, x, y, z, id) {
+  const bed = BLOCKS[id].bed || { part: 1, dir: 0 };
+  const [dx, dz] = BED_DIRS[bed.dir];
+  // u — вдоль кровати от ног к голове, s — поперёк
+  const box = (u0, u1, s0, s1, y0, y1, tile) => {
+    const pt = (u, s) => dz ? [s, dz > 0 ? u : 1 - u] : [dx > 0 ? u : 1 - u, s];
+    const p = pt(u0, s0), q = pt(u1, s1);
+    addBox(T, x, y, z, [Math.min(p[0], q[0]), y0, Math.min(p[1], q[1])], [Math.max(p[0], q[0]), y1, Math.max(p[1], q[1])], tile);
+  };
+  const head = bed.part === 1, end = head ? [0.88, 1] : [0, 0.12];
+  for (const s of [0.02, 0.84]) box(end[0], end[1], s, s + 0.14, 0, 0.2, 6);        // ножки
+  box(0, 1, 0.04, 0.96, 0.18, 0.32, 9);                                               // рама
+  box(head ? 0 : 0.1, head ? 0.9 : 1, 0.07, 0.93, 0.32, 0.52, 57);                    // одеяло
+  if (head) box(0.52, 0.86, 0.14, 0.86, 0.52, 0.62, 58);                              // подушка
+  box(end[0], end[1], 0, 1, 0.2, head ? 0.92 : 0.62, 9);                              // спинка
+}
+
 function buildChunk(cx, cz) {
   seams.delete(ci(cx, cz));
   const S = { pos: [], uv: [], col: [], idx: [] }, W = { pos: [], uv: [], col: [], idx: [] };
@@ -148,6 +279,15 @@ function buildChunk(cx, cz) {
     if (id === B.AIR) continue;
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
+    if (isBed(id)) { addBed(S, x, y, z, id); continue; }
+    if (id === B.TABLE) { // столешница на четырёх ножках
+      const tile = BLOCKS[id].tex[0];
+      addBox(S, x, y, z, [0, 0.66, 0], [1, 0.8, 1], tile);
+      for (const u of [0.07, 0.79]) for (const v of [0.07, 0.79]) addBox(S, x, y, z, [u, 0, v], [u + 0.14, 0.66, v + 0.14], tile);
+      continue;
+    }
+    if (BLOCKS[id].toy && getBlock(x, y + 1, z) === B.AIR) // шипы видны, только если сверху пусто
+      for (const u of [0.14, 0.58]) for (const v of [0.14, 0.58]) addBox(S, x, y, z, [u, 1, v], [u + 0.28, 1.14, v + 0.28], BLOCKS[id].tex[0]);
     const water = id === B.WATER || id === B.LAVA || id === B.PORTAL || id === B.END_PORTAL;
     const waterTop = (id === B.WATER && getBlock(x, y + 1, z) !== B.WATER) || (id === B.LAVA && getBlock(x, y + 1, z) !== B.LAVA);
     for (const f of FACES) {
@@ -225,8 +365,8 @@ function blockGeometry(id) {
 
 // ======================= Игрок и физика =======================
 const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false, flying: false, sprint: false, sneak: false, inWater: false };
-const PW = 0.3, PH = 1.8;
-const canFly = () => !!(me && me.flight);
+let PW = 0.3, PH = 1.8, mySize = 1;
+const canFly = () => !!(me && me.flight) || (ride?.kind === 4 && !ride.passenger);
 const creative = () => !!(me && me.creative);
 
 function solidAt(x, y, z) {
@@ -235,8 +375,19 @@ function solidAt(x, y, z) {
 }
 function collides(px, py, pz) {
   const x0 = Math.floor(px - PW), x1 = Math.floor(px + PW), y0 = Math.floor(py), y1 = Math.floor(py + PH - 0.001), z0 = Math.floor(pz - PW), z1 = Math.floor(pz + PW);
-  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) if (solidAt(x, y, z)) return true;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) if (solidAt(x, y, z)) {
+    const h = outsideWorld(x, z) ? 0 : BLOCKS[getBlock(x, y, z)].height;
+    if (!h || py < y + h - 0.0001) return true;
+  }
   return false;
+}
+function setSizes(list) {
+  for (const [id, size] of list) {
+    if (id !== myId) { remotes.get(id)?.av.group.scale.setScalar(size); continue; }
+    if (size === mySize) continue;
+    mySize = size; PW = 0.3 * size; PH = 1.8 * size;
+    for (let i = 0; i < 4 && collides(P.pos.x, P.pos.y, P.pos.z); i++) P.pos.y = Math.floor(P.pos.y) + 1; // чтобы не застрять
+  }
 }
 function groundBelow(px, py, pz) { return collides(px, py - 0.05, pz); }
 
@@ -245,7 +396,7 @@ function moveAxis(axis, d) {
   p[axis] += d;
   if (!collides(p.x, p.y, p.z)) return false;
   if (axis === 'y') {
-    if (d < 0) p.y = Math.floor(p.y) + 1; else p.y = Math.floor(p.y + PH) - PH - 0.001;
+    if (d < 0) { const low = Math.floor(p.y) + 0.56; p.y = !collides(p.x, low, p.z) ? low : Math.floor(p.y) + 1; } else p.y = Math.floor(p.y + PH) - PH - 0.001;
   } else {
     if (d > 0) p[axis] = Math.floor(p[axis] + PW) - PW - 0.001; else p[axis] = Math.floor(p[axis] - PW) + 1 + PW + 0.001;
   }
@@ -272,11 +423,12 @@ function physics(dt) {
   P.sneak = !!(keys.ShiftLeft || keys.ShiftRight || touchState.down);
   if (fwd <= 0) P.sprint = false;
   if (keys.ControlLeft && fwd > 0) P.sprint = true;
+  if (!creative() && (me?.food ?? 20) <= 6) P.sprint = false; // голодный не бегает
   const fluidSamples = [0.2, 0.9, 1.6].map((y) => getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + y), Math.floor(P.pos.z)));
   P.inWater = fluidSamples.includes(B.WATER) || fluidSamples.includes(B.LAVA);
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
-  if (P.inWater && !P.flying) speed *= 0.55;
-  else if (driving && !P.flying) speed *= 2.8; // машина
+  if (ride && !ride.passenger) speed *= ride.kind === 3 ? (P.inWater ? 2.6 : 0.5) : [2.8, 3.6, 3.2, 1, P.flying ? 1.1 : 0.4][ride.kind];
+  else if (P.inWater && !P.flying) speed *= 0.55;
   if (Date.now() < fastUntil) speed *= 1.5; // зелье скорости
   const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
   let mx = -sin * fwd + cos * strafe, mz = -cos * fwd - sin * strafe;
@@ -286,9 +438,13 @@ function physics(dt) {
   P.vel.x += (tx - P.vel.x) * Math.min(1, accel * dt);
   P.vel.z += (tz - P.vel.z) * Math.min(1, accel * dt);
   const jump = keys.Space || touchState.jump;
+  if (ride?.kind === 4 && !ride.passenger && jump) P.flying = true;
   if (P.flying) {
     const ty = (jump ? 8 : 0) - (P.sneak ? 8 : 0);
     P.vel.y += (ty - P.vel.y) * Math.min(1, 10 * dt);
+  } else if (P.inWater && ride?.kind === 3) { // лодка держится на воде
+    const above = getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + 0.6), Math.floor(P.pos.z)) === B.WATER;
+    P.vel.y = above ? 3 : 0;
   } else if (P.inWater) {
     P.vel.y *= 1 - Math.min(1, 2 * dt);
     if (P.sneak) P.vel.y -= 10 * dt;
@@ -328,7 +484,14 @@ let spawn = null;
 
 // ======================= Raycast =======================
 function raycast(maxDist) {
-  const o = camera.position, d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  let o = camera.position;
+  const d = new THREE.Vector3(0, 0, -1);
+  if (view === 2) { o = eyePos; d.applyEuler(new THREE.Euler(P.pitch, P.yaw, 0, 'YXZ')); }
+  else if (view === 1) maxDist += camBack;
+  // на телефоне целимся туда, где палец
+  if (view === 2) { /* спереди целимся взглядом персонажа */ }
+  else if (finger) { camera.updateMatrixWorld(); d.set(finger.x / innerWidth * 2 - 1, 1 - finger.y / innerHeight * 2, 0.5).unproject(camera).sub(o).normalize(); }
+  else d.applyQuaternion(camera.quaternion);
   let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z);
   const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
   const tdx = Math.abs(1 / d.x), tdy = Math.abs(1 / d.y), tdz = Math.abs(1 / d.z);
@@ -657,18 +820,24 @@ function runGame(url) {
   box.append(close, f);
 }
 const skins = new Map();
-function applySkin(id) {
-  const r = remotes.get(id), v = skins.get(id);
+function applySkin(id, ownAv, ownSkin) {
+  const r = ownAv ? { av: ownAv } : remotes.get(id), v = ownAv ? ownSkin : skins.get(id);
   if (!r || !v) return;
+  if (!ownAv && isBlocked(r.nick) && v !== 'c:3b7dd8,333a66') return;
   const av = r.av;
+  const worn = av.armor || [];
   if (v.startsWith('c:')) {
     const [shirt, pants] = v.slice(2).split(',').map((h) => parseInt(h, 16));
     av.shirtColor = shirt; av.pantsColor = pants;
+    uniform(av, []);
     for (const [m, c] of [[av.body, shirt], [av.legL, pants], [av.legR, pants]]) m.material.color?.setHex(c);
+    applyAvatarArmor(av, worn);
     return;
   }
   const img = new Image();
   img.onload = () => {
+    const now = av.armor || [];
+    uniform(av, []);
     const part = (mesh, u, v0, w, h, d) => {
       const face = (x, y, fw, fh) => {
         const c = document.createElement('canvas'); c.width = fw; c.height = fh;
@@ -681,6 +850,7 @@ function applySkin(id) {
     part(av.head, 0, 0, 8, 8, 8); part(av.body, 16, 16, 8, 12, 4);
     for (const m of [av.armL, av.armR]) part(m, 40, 16, 4, 12, 4);
     for (const m of [av.legL, av.legR]) part(m, 0, 16, 4, 12, 4);
+    uniform(av, now);
   };
   img.src = v;
 }
@@ -691,6 +861,10 @@ function skinSetup() {
     b.id = 'skinBtn'; b.textContent = '👕';
     b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:22px;padding:8px 12px';
     b.onclick = skinMenu; document.body.appendChild(b);
+    const p = document.createElement('button');
+    p.id = 'playersBtn'; p.textContent = '🛡';
+    p.style.cssText = 'position:fixed;top:8px;left:calc(55% + 124px);z-index:50;font-size:22px;padding:8px 12px';
+    p.onclick = playersMenu; document.body.appendChild(p);
   }
   sendSkin();
   if (!localStorage.getItem('bc_skin')) skinMenu();
@@ -724,7 +898,7 @@ const zGeo = new THREE.BoxGeometry(1, 1, 1);
 const zMats = [0x4f8a3c, 0x2e7d8c, 0x2b2f6b].map((color) => new THREE.MeshLambertMaterial({ color }));
 function drawZombies(list) {
   const alive = new Set();
-  for (const [id, x, y, z, ry] of list) {
+  for (const [id, x, y, z, ry, size = 1] of list) {
     alive.add(id);
     let g = zombieMeshes.get(id);
     if (!g) {
@@ -734,7 +908,7 @@ function drawZombies(list) {
       }
       scene.add(g); zombieMeshes.set(id, g);
     }
-    g.position.set(x, y, z); g.rotation.y = ry; g.visible = currentDim === 'overworld';
+    g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(size); g.visible = currentDim === 'overworld';
   }
   for (const [id, g] of zombieMeshes) if (!alive.has(id) || currentDim !== 'overworld') { scene.remove(g); zombieMeshes.delete(id); }
 }
@@ -907,6 +1081,7 @@ function digGame(wrap, info, btn, key) {
 const readChats = () => { try { return JSON.parse(localStorage.getItem('bc_chats')) || {}; } catch { return {}; } };
 let chatDraw = null;
 function gotDm(m) {
+  if (isBlocked(m.from)) return;
   const mine = m.from === localStorage.getItem('bc_nick'), friend = (mine ? m.to : m.from).toLowerCase(), all = readChats();
   all[friend] = [...(all[friend] || []), `${m.from}: ${m.text}`].slice(-30);
   localStorage.setItem('bc_chats', JSON.stringify(all));
@@ -988,38 +1163,59 @@ function carControls(show, near) {
     make(drive, '⏬', 'left:40px;bottom:24px', () => { pedal.gas = -1; }, () => { pedal.gas = 0; });
     make(drive, '⬅️', 'right:130px;bottom:40px', () => { pedal.turn = -1; }, () => { pedal.turn = 0; });
     make(drive, '➡️', 'right:30px;bottom:40px', () => { pedal.turn = 1; }, () => { pedal.turn = 0; });
+    const up = make(drive, '🔼', 'right:30px;bottom:230px', () => { touchState.jump = true; }, () => { touchState.jump = false; });
+    const down = make(drive, '🔽', 'right:130px;bottom:230px', () => { touchState.down = true; }, () => { touchState.down = false; });
+    up.className = down.className = 'heli';
     make(box, '🔑', 'right:80px;bottom:140px', () => send({ t: 'chat', text: '/car exit' })).id = 'carExit';
     make(box, '🚗', 'left:50%;top:80px', () => send({ t: 'chat', text: '/car sit' })).id = 'carSit';
     document.body.appendChild(box);
   }
   const driver = show && !show.passenger;
   $('carDrive').style.display = driver ? '' : 'none';
+  for (const b of document.querySelectorAll('#carPad .heli')) b.style.display = driver && show.kind === 4 ? '' : 'none';
+  if (!show && ride?.kind === 4) touchState.jump = touchState.down = false;
   $('carExit').style.display = show ? '' : 'none';
   $('carSit').style.display = !show && near ? '' : 'none';
   // пока в машине, прячем обычный джойстик и кнопки
   for (const id of ['joy', 'touchBtns']) $(id).style.visibility = show ? 'hidden' : '';
   if (!driver) pedal.gas = pedal.turn = 0;
 }
+// модели транспорта из коробок: [ширина, высота, длина, цвет, x, y, z]; перед — в сторону -z
+const wheel = (x, z, s = 0.8) => [0.35, s, s, 0x151515, x, s / 2, z];
+const VEHICLES = [
+  [[2.3, 0.6, 4, 0xd62828, 0, 0.75, 0], [2.05, 0.7, 2.1, 0x9ad4f5, 0, 1.4, 0.35], [2.1, 0.12, 2.15, 0xa81e1e, 0, 1.8, 0.35], wheel(-1.15, -1.3), wheel(1.15, -1.3), wheel(-1.15, 1.3), wheel(1.15, 1.3), [0.4, 0.2, 0.05, 0xfff2a8, -0.7, 0.8, -2.02], [0.4, 0.2, 0.05, 0xfff2a8, 0.7, 0.8, -2.02]],
+  [wheel(0, -0.9, 0.9), wheel(0, 0.9, 0.9), [0.45, 0.4, 1.5, 0x1f6fd0, 0, 0.75, 0], [0.4, 0.18, 0.8, 0x202020, 0, 1.03, 0.35], [0.14, 0.7, 0.14, 0x999999, 0, 1.05, -0.75], [0.9, 0.1, 0.1, 0x333333, 0, 1.42, -0.7], [0.25, 0.2, 0.1, 0xfff2a8, 0, 1.15, -0.9], [0.15, 0.15, 0.7, 0x888888, 0.3, 0.5, 0.8]],
+  [[1.1, 0.5, 2.2, 0xf08a24, 0, 0.65, 0], [0.9, 0.35, 0.8, 0xc96a10, 0, 1.05, -0.55], [0.8, 0.45, 0.08, 0x9ad4f5, 0, 1.45, -0.6], [0.6, 0.18, 1, 0x202020, 0, 0.99, 0.5], [0.8, 0.35, 1.6, 0x151515, 0, 0.2, 0.5], [0.18, 0.12, 1.3, 0x777777, -0.6, 0.08, -0.9], [0.18, 0.12, 1.3, 0x777777, 0.6, 0.08, -0.9]],
+  [[1.6, 0.25, 3, 0x8a5a2b, 0, 0.3, 0], [0.2, 0.55, 3, 0xa66f38, -0.9, 0.6, 0], [0.2, 0.55, 3, 0xa66f38, 0.9, 0.6, 0], [2, 0.55, 0.2, 0xa66f38, 0, 0.6, 1.55], [1.3, 0.55, 0.4, 0xa66f38, 0, 0.6, -1.65], [0.6, 0.55, 0.4, 0xa66f38, 0, 0.6, -2], [1.6, 0.12, 0.45, 0x6d451f, 0, 0.6, 0.5]],
+  [[1.8, 1.4, 2.6, 0x2f9e5b, 0, 1.3, 0], [1.6, 0.8, 0.5, 0x9ad4f5, 0, 1.45, -1.45], [0.35, 0.35, 2.4, 0x247a46, 0, 1.55, 2.4], [0.1, 1, 0.3, 0x333333, 0.25, 1.75, 3.5], [0.25, 0.5, 0.25, 0x333333, 0, 2.2, 0], [0.12, 0.12, 2.6, 0x333333, -0.9, 0.1, 0], [0.12, 0.12, 2.6, 0x333333, 0.9, 0.1, 0], [0.12, 0.5, 0.12, 0x333333, -0.9, 0.4, -0.6], [0.12, 0.5, 0.12, 0x333333, 0.9, 0.4, -0.6], [0.12, 0.5, 0.12, 0x333333, -0.9, 0.4, 0.6], [0.12, 0.5, 0.12, 0x333333, 0.9, 0.4, 0.6]],
+];
+const SEATS = [[[0.5, -0.3], [-0.5, 0.8], [0.5, 0.8]], [[0, 0.7]], [[0, 0.7]], [[-0.4, 0.8], [0.4, 0.8]], [[0.5, -0.4], [-0.5, 0.7], [0.5, 0.7]]];
+const PASSENGERS = [3, 1, 1, 2, 3];
+function vehicleModel(kind) {
+  const g = new THREE.Group();
+  const box = (parent, [w, h, d, color, x, y, z]) => { const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); part.position.set(x, y, z); parent.add(part); };
+  for (const part of VEHICLES[kind]) box(g, part);
+  if (kind === 4) { // винт
+    const rotor = new THREE.Group(); rotor.position.y = 2.5; g.add(rotor); g.userData.rotor = rotor;
+    box(rotor, [5, 0.06, 0.3, 0x222222, 0, 0, 0]); box(rotor, [0.3, 0.06, 5, 0x222222, 0, 0, 0]);
+  }
+  return g;
+}
 function drawCars(list) {
   const alive = new Set();
   let mine = null, near = false;
-  for (const [id, dim, x, y, z, ry, driver, riders] of list) {
+  for (const [id, dim, x, y, z, ry, driver, riders, kind = 0] of list) {
     alive.add(id);
     let g = carMeshes.get(id);
-    if (!g) {
-      g = new THREE.Group();
-      for (const [w, h, d, color, px, py, pz] of [[2.3, 0.6, 4, 0xd62828, 0, 0.75, 0], [2.05, 0.7, 2.1, 0x9ad4f5, 0, 1.4, 0.35], [2.1, 0.12, 2.15, 0xa81e1e, 0, 1.8, 0.35], ...[[-1.15, -1.3], [1.15, -1.3], [-1.15, 1.3], [1.15, 1.3]].map(([a, b]) => [0.35, 0.8, 0.8, 0x151515, a, 0.4, b]), [0.4, 0.2, 0.05, 0xfff2a8, -0.7, 0.8, -2.02], [0.4, 0.2, 0.05, 0xfff2a8, 0.7, 0.8, -2.02]]) {
-        const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); part.position.set(px, py, pz); g.add(part);
-      }
-      scene.add(g); carMeshes.set(id, g);
-    }
+    if (!g) { g = vehicleModel(kind); scene.add(g); carMeshes.set(id, g); }
+    if (g.userData.rotor && driver) g.userData.rotor.rotation.y += 1.1;
     const seat = riders.indexOf(myId), inside = driver === myId || seat >= 0;
     g.visible = dim === currentDim && !inside; // свою изнутри не рисуем, чтобы не закрывала обзор
     g.position.set(x, y, z); g.rotation.y = ry;
     if (inside) {
-      const [sx, sz] = [[0.5, -0.3], [-0.5, 0.8], [0.5, 0.8]][seat] || [0, 0];
-      mine = { passenger: seat >= 0, x: x + sx * Math.cos(ry) + sz * Math.sin(ry), y, z: z - sx * Math.sin(ry) + sz * Math.cos(ry) };
-    } else if (dim === currentDim && Math.hypot(x - P.pos.x, z - P.pos.z) < 5 && riders.length < 3) near = true;
+      const [sx, sz] = SEATS[kind][seat] || [0, 0];
+      mine = { kind, passenger: seat >= 0, x: x + sx * Math.cos(ry) + sz * Math.sin(ry), y, z: z - sx * Math.sin(ry) + sz * Math.cos(ry) };
+    } else if (dim === currentDim && Math.hypot(x - P.pos.x, z - P.pos.z) < 5 && riders.length < PASSENGERS[kind]) near = true;
   }
   for (const [id, g] of carMeshes) if (!alive.has(id)) { scene.remove(g); carMeshes.delete(id); }
   if (!!mine !== !!ride) toast(mine ? (mine.passenger ? 'Вы пассажир' : 'Вы за рулём') : 'Вы вышли из машины');
@@ -1105,10 +1301,11 @@ function homes(m) {
   days.oninput = () => { for (const [b, h] of buttons) b.textContent = `${h.name}: ${m.free ? 'бесплатно' : h.price * (+days.value || 0) + ' 🪙'}`; };
   days.oninput();
 }
+let dayShift = 0; // сдвиг после сна, присылает сервер
 // сутки: 10 минут день, 10 минут ночь, одинаково у всех игроков
 const DAY_SKY = SKY.clone(), NIGHT_SKY = new THREE.Color(0x070b1c), skyNow = SKY.clone();
 function updateNight() {
-  const t = (Date.now() / 1000) % 1200;
+  const t = (Date.now() / 1000 + dayShift) % 1200;
   const k = currentDim === 'overworld' ? Math.max(0, Math.min(1, (t - 600) / 20, (1200 - t) / 20)) : 0;
   matSolid.color.setScalar(1 - 0.7 * k); matWater.color.setScalar(1 - 0.7 * k);
   if (currentDim === 'heaven') { scene.background = skyNow.set(0xffe9b8); scene.fog.color.copy(skyNow); return; }
@@ -1172,6 +1369,16 @@ function showMobs(m) {
 const hand = new THREE.Mesh(blockGeometry(B.GRASS), new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5, depthTest: false }));
 hand.renderOrder = 10; hand.scale.setScalar(0.4); hand.position.set(0.55, -0.5, -0.9); hand.rotation.set(0, Math.PI / 4, 0);
 camera.add(hand);
+// своя рука в перчатке — видна, когда надет военный жилет
+const glove = new THREE.Group();
+for (const [w, h, d, color, x, y, z] of [
+  [0.13, 0.13, 0.34, 0x56682f, 0, 0, 0.2], [0.145, 0.145, 0.07, 0x2f3a1c, 0, 0, 0.0], [0.15, 0.14, 0.17, 0x1d1d1d, 0, 0, -0.11],
+  [0.11, 0.03, 0.07, 0x9a8a5c, 0, 0.08, -0.14], [0.05, 0.05, 0.1, 0x1d1d1d, -0.095, 0.02, -0.11]]) {
+  const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color, depthTest: false, transparent: true }));
+  part.position.set(x, y, z); part.renderOrder = 11 + glove.children.length / 10; glove.add(part);
+}
+glove.position.set(0.42, -0.31, -0.72); glove.rotation.set(0.35, 0.3, 0); glove.visible = false;
+camera.add(glove);
 const handItem = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.45), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, side: THREE.DoubleSide }));
 handItem.position.set(0.42, -0.32, -0.7); handItem.rotation.set(0.25, -0.7, -0.5); handItem.renderOrder = 10; handItem.visible = false;
 camera.add(handItem);
@@ -1190,6 +1397,58 @@ function updateHand() {
   }
 }
 
+// ----- анимация еды и питья -----
+let meal = null; // { kind, id, t }
+const MEAL_TIME = 1.3;
+const crumbs = [];
+function consume(kind, id) {
+  if (meal) return;
+  meal = { kind, id, t: 0 };
+  send({ t: 'anim', kind });
+}
+function updateMeal(dt) {
+  for (let i = crumbs.length - 1; i >= 0; i--) {
+    const c = crumbs[i]; c.life -= dt; c.vel.y -= 2.5 * dt; c.mesh.position.addScaledVector(c.vel, dt);
+    if (c.life <= 0) { camera.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); crumbs.splice(i, 1); }
+  }
+  if (!meal) { handItem.position.set(0.42, -0.32, -0.7); handItem.rotation.set(0.25, -0.7, -0.5); return; }
+  if (heldId() !== meal.id) { meal = null; return; } // убрали из руки
+  meal.t += dt;
+  const k = Math.min(1, meal.t / 0.25), shake = Math.sin(meal.t * 22);
+  handItem.position.set(0.42 - 0.36 * k, -0.32 + 0.08 * k + (meal.kind === 'eat' ? shake * 0.025 : 0), -0.7 + 0.08 * k);
+  handItem.rotation.set(0.25 + (meal.kind === 'drink' ? 0.5 * k : 0), -0.7 * (1 - k), -0.5 + (meal.kind === 'drink' ? 1.3 * k : 0.4 * k));
+  if (meal.t > 0.3 && view === 0 && Math.random() < dt * 14) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.014), new THREE.MeshBasicMaterial({ color: meal.kind === 'eat' ? 0xd99a4e : 0x8fd0ff, depthTest: false, transparent: true }));
+    mesh.renderOrder = 12; mesh.position.set(0.05 + (Math.random() - 0.5) * 0.15, -0.28, -0.6); camera.add(mesh);
+    crumbs.push({ mesh, life: 0.4, vel: new THREE.Vector3((Math.random() - 0.5) * 0.5, meal.kind === 'eat' ? Math.random() * 0.4 : 0, 0) });
+  }
+  if (meal.t >= MEAL_TIME) { send({ t: 'chat', text: meal.kind === 'eat' ? '/eat' : '/drink' }); meal = null; }
+}
+// рука ко рту у других игроков и у себя при виде сбоку
+function mealArm(av, t, kind) { av.armR.rotation.x = (kind === 'drink' ? 2.1 : 1.7) + Math.sin(t * 22) * (kind === 'drink' ? 0.05 : 0.2); }
+
+// ----- вещи на столах -----
+const plateMeshes = new Map();
+function drawPlates(dim, list) {
+  if (dim !== currentDim) return;
+  const alive = new Set();
+  for (const [x, y, z, id] of list) {
+    const key = `${dim},${x},${y},${z},${id}`; alive.add(key);
+    if (plateMeshes.has(key)) continue;
+    let mesh;
+    if (!ITEMS[id] && BLOCKS[id]?.tex) {
+      mesh = new THREE.Mesh(blockGeometry(id), new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5 }));
+      mesh.scale.setScalar(0.38); mesh.position.set(x + 0.5, y + 1, z + 0.5);
+    } else {
+      const tex = new THREE.CanvasTexture(iconSrc(id)); tex.magFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+      mesh = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaTest: 0.5 }));
+      mesh.scale.setScalar(0.5); mesh.position.set(x + 0.5, y + 1.03, z + 0.5);
+    }
+    scene.add(mesh); plateMeshes.set(key, mesh);
+  }
+  for (const [key, mesh] of plateMeshes) if (!alive.has(key)) { scene.remove(mesh); plateMeshes.delete(key); }
+}
+
 // ======================= Ломание/установка =======================
 let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, attackCooldown = 0, placeCooldown = 0;
 function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id) / (held()?.ench?.includes(243) ? 2 : 1)); }
@@ -1197,6 +1456,8 @@ function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness
 function doBreak(t) {
   if (BLOCKS[t.id].unbreakable && !creative()) return;
   setBlockLocal(t.x, t.y, t.z, B.AIR);
+  const other = bedPartner(t.id, t.x, t.y, t.z);
+  if (other && getBlock(other.x, other.y, other.z) === other.id) setBlockLocal(other.x, other.y, other.z, B.AIR);
   send({ t: 'break', x: t.x, y: t.y, z: t.z, tool: heldId() });
   swing = 1;
 }
@@ -1207,9 +1468,15 @@ function doPlace(t) {
   if (tool === 285) { send({ t: 'chat', text: `/bucket ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
   if (tool === 286 || tool === 287) { send({ t: 'chat', text: `/bucket ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
   if (!touchState.down) { // присев, можно ставить блоки на мебель
-    if (t.id === B.CHAIR || t.id === B.POUF || t.id === B.BED) {
-      seat = t; P.pos.x = t.x + 0.5; P.pos.z = t.z + 0.5; P.pos.y = t.y + (t.id === B.BED ? 0.1 : 0.45);
-      toast('Вы сидите. Двиньте джойстик, чтобы встать'); placeCooldown = 0.6; return;
+    if (t.id === B.CHAIR || t.id === B.POUF || isBed(t.id)) {
+      seat = t; P.pos.x = t.x + 0.5; P.pos.z = t.z + 0.5; P.pos.y = t.y + (isBed(t.id) ? 0.56 : 0.45);
+      if (isBed(t.id)) {
+        const o = bedPartner(t.id, t.x, t.y, t.z), part = BLOCKS[t.id].bed?.part;
+        if (o) { const h = part ? t : o; P.pos.x = h.x + 0.5; P.pos.z = h.z + 0.5; P.yaw = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][BLOCKS[t.id].bed.dir]; P.pitch = 0.4; }
+        seat.lie = true; send({ t: 'sleep', x: t.x, y: t.y, z: t.z });
+        toast('Вы легли. Двиньте джойстик, чтобы встать');
+      } else toast('Вы сидите. Двиньте джойстик, чтобы встать');
+      placeCooldown = 0.6; return;
     }
     if (t.id === B.WARDROBE) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
     if (t.id === B.DESK) { device('Компьютер'); placeCooldown = 0.6; return; }
@@ -1217,10 +1484,11 @@ function doPlace(t) {
   const held = heldId();
   const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
-  if (held >= 270 && held <= 282) { send({ t: 'chat', text: '/drink' }); placeCooldown = 0.9; return; }
+  if (t.id === B.TABLE && !touchState.down) { send({ t: 'table', x: t.x, y: t.y, z: t.z }); swing = 1; placeCooldown = 0.5; return; }
+  if ((held >= 270 && held <= 282) || DRINKS[held]) { consume('drink', held); placeCooldown = 0.9; return; }
   if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
-  if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
-  if (held === 233 || held === 283) { send({ t: 'chat', text: held === 233 ? '/car place' : '/car use' }); placeCooldown = 0.8; return; }
+  if (held === 231 || held === 232 || (held >= 250 && held <= 257) || NEW_FOOD[held]) { consume('eat', held); placeCooldown = 0.8; return; }
+  if ([233, 238, 239, 258, 259, 283].includes(held)) { send({ t: 'chat', text: held === 283 ? '/car use' : '/car place' }); placeCooldown = 0.8; return; }
   if (t.id === B.DOOR || t.id === B.DOOR_OPEN) { send({ t: 'chat', text: `/door use ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
   if (held === B.DOOR) { send({ t: 'chat', text: `/door place ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
@@ -1244,9 +1512,15 @@ function doPlace(t) {
   const p = P.pos;
   if (x + 1 > p.x - PW && x < p.x + PW && z + 1 > p.z - PW && z < p.z + PW && y + 1 > p.y && y < p.y + PH) return;
   for (const r of remotes.values()) { const q = r.target; if (x + 1 > q.x - PW && x < q.x + PW && z + 1 > q.z - PW && z < q.z + PW && y + 1 > q.y && y < q.y + PH) return; }
-  setBlockLocal(x, y, z, id);
+  let dir;
+  if (id === B.BED) { // изголовье встаёт дальше от игрока
+    dir = ((Math.round(-P.yaw / (Math.PI / 2)) % 4) + 4) % 4;
+    const [dx, dz] = BED_DIRS[dir], head = getBlock(x + dx, y, z + dz);
+    if (head !== B.AIR && head !== B.WATER) { toast('Для кровати нужно два свободных блока', true); return; }
+    setBlockLocal(x, y, z, B.BED_FOOT + dir); setBlockLocal(x + dx, y, z + dz, B.BED_HEAD + dir);
+  } else setBlockLocal(x, y, z, id);
   if (!creative()) { const st = bag.hotbar[sel]; if (st && st.id === id) { st.n--; if (st.n <= 0) bag.hotbar[sel] = null; } else { /* сервер спишет */ } inventory = countsOf(bag); me.inventory = inventory; renderHotbar(); renderVitals(); }
-  send({ t: 'place', x, y, z, id });
+  send({ t: 'place', x, y, z, id, dir });
   swing = 1;
 }
 
@@ -1344,20 +1618,82 @@ function makeAvatar(info) {
   applyAvatarArmor(av, info.armor);
   return av;
 }
+// свой пиксельный камуфляж для военной формы
+function camoCanvas(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#56682f'; g.fillRect(0, 0, w, h);
+  let n = 12345; const rnd = (m) => (n = (n * 75 + 74) % 65537) % m;
+  for (const color of ['#2f3a1c', '#8a7a4f', '#6f8040', '#3d2f1f'])
+    for (let i = 0; i < (w * h) / 40; i++) { g.fillStyle = color; const x = rnd(w), y = rnd(h); g.fillRect(x, y, 2 + rnd(3), 2); g.fillRect(x + 1, y + 2, 2, 1 + rnd(2)); }
+  return c;
+}
+let camoMat = null;
+function camo() {
+  if (!camoMat) {
+    const map = new THREE.CanvasTexture(camoCanvas(16, 16)); map.magFilter = map.minFilter = THREE.NearestFilter; map.colorSpace = THREE.SRGBColorSpace;
+    camoMat = new THREE.MeshLambertMaterial({ map });
+  }
+  return camoMat;
+}
+// форма заменяет обычную одежду; без брони возвращается скин игрока
+function dress(mesh, on) {
+  if (on && mesh.material !== camoMat) { mesh.userData.civil = mesh.material; mesh.material = camo(); }
+  else if (!on && mesh.material === camoMat) mesh.material = mesh.userData.civil;
+}
+function uniform(av, armor) {
+  if (!av) return;
+  av.armor = armor;
+  const jacket = armor[1] === 263, trousers = armor[2] === 264;
+  for (const m of [av.body, av.armL, av.armR]) dress(m, jacket);
+  for (const m of [av.legL, av.legR]) dress(m, trousers);
+}
+// военная экипировка (262–265): каждая часть комплекта видна отдельно
+function militaryGear(av, armor) {
+  if (!av) return;
+  if (av.gear) for (const part of av.gear) { part.parent.remove(part); part.geometry.dispose(); part.material.dispose(); }
+  av.gear = [];
+  const add = (parent, w, h, d, color, x, y, z) => {
+    const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
+    part.position.set(x, y, z); parent.add(part); av.gear.push(part);
+  };
+  const G = av.group, green = 0x56682f, dark = 0x2f3a1c, tan = 0x9a8a5c, black = 0x1d1d1d;
+  if (armor[0] === 262) { // шлем с ободом, креплением и ремешками
+    add(av.head, 0.57, 0.2, 0.57, green, 0, 0.21, 0); add(av.head, 0.44, 0.08, 0.44, green, 0, 0.34, 0);
+    add(av.head, 0.62, 0.05, 0.64, dark, 0, 0.12, 0); add(av.head, 0.16, 0.09, 0.06, black, 0, 0.22, -0.3);
+    for (const s of [-1, 1]) add(av.head, 0.04, 0.3, 0.05, black, s * 0.27, -0.04, -0.06);
+  }
+  if (armor[1] === 263) { // жилет с пластиной, подсумками, рюкзаком и наплечниками
+    add(G, 0.56, 0.6, 0.33, green, 0, 1.18, 0); add(G, 0.34, 0.26, 0.05, dark, 0, 1.3, -0.18);
+    for (const x of [-0.17, 0, 0.17]) add(G, 0.13, 0.17, 0.08, tan, x, 1.02, -0.19);
+    add(G, 0.4, 0.46, 0.18, dark, 0, 1.2, 0.25); add(G, 0.46, 0.12, 0.14, tan, 0, 1.49, 0.25);
+    for (const arm of [av.armL, av.armR]) { add(arm, 0.31, 0.2, 0.31, dark, 0, -0.08, 0); // перчатки: манжета, кисть, накладка на костяшках и большой палец
+      const side = arm === av.armL ? 1 : -1;
+      add(arm, 0.29, 0.07, 0.29, dark, 0, -0.56, 0); add(arm, 0.28, 0.18, 0.28, black, 0, -0.67, 0);
+      add(arm, 0.22, 0.07, 0.04, tan, 0, -0.69, -0.155); add(arm, 0.07, 0.1, 0.09, black, side * 0.16, -0.66, -0.1); }
+  }
+  if (armor[2] === 264) { // ремень, карманы и наколенники
+    add(G, 0.59, 0.09, 0.35, black, 0, 0.83, 0);
+    [av.legL, av.legR].forEach((leg, i) => { add(leg, 0.05, 0.2, 0.19, dark, i ? 0.145 : -0.145, -0.22, 0); add(leg, 0.22, 0.14, 0.07, dark, 0, -0.39, -0.14); });
+  }
+  if (armor[3] === 265) for (const leg of [av.legL, av.legR]) { add(leg, 0.28, 0.22, 0.29, black, 0, -0.64, 0); add(leg, 0.28, 0.09, 0.1, black, 0, -0.705, -0.18); }
+}
 function applyAvatarArmor(av, armor) {
   militaryGear(av, armor || []);
   if (!av) return;
+  uniform(av, []); // сначала снимаем форму, чтобы красить обычную одежду
   const [h, c, l, b] = armor || [0, 0, 0, 0];
-  if (c && ITEMS[c]?.color != null) av.body.material.color?.setHex(ITEMS[c].color);
+  if (c && ITEMS[c]?.color != null) av.body.material.color?.set(ITEMS[c].color);
   else av.body.material.color?.setHex(av.shirtColor);
-  if (l && ITEMS[l]?.color != null) { av.legL.material.color?.setHex(ITEMS[l].color); av.legR.material.color?.setHex(ITEMS[l].color); }
+  if (l && ITEMS[l]?.color != null) { av.legL.material.color?.set(ITEMS[l].color); av.legR.material.color?.set(ITEMS[l].color); }
   else { av.legL.material.color?.setHex(av.pantsColor); av.legR.material.color?.setHex(av.pantsColor); }
-  if (h && ITEMS[h]?.color != null) { av.helm.visible = true; av.helmMat.color.setHex(ITEMS[h].color); }
+  if (h && ITEMS[h]?.color != null) { av.helm.visible = true; av.helmMat.color.set(ITEMS[h].color); }
   else av.helm.visible = false;
   if (b && ITEMS[b]?.color != null) {
     av.bootL.visible = av.bootR.visible = true;
-    av.bootL.material.color?.setHex(ITEMS[b].color); av.bootR.material.color?.setHex(ITEMS[b].color);
+    av.bootL.material.color?.set(ITEMS[b].color); av.bootR.material.color?.set(ITEMS[b].color);
   } else av.bootL.visible = av.bootR.visible = false;
+  uniform(av, armor || []);
 }
 if (!scene.userData.lights) {
   scene.add(new THREE.AmbientLight(0xffffff, 1.6));
@@ -1389,6 +1725,7 @@ function updateRemotes(dt) {
     if (r.moving && !r.fly) r.av.phase += dt * 9; else r.av.phase *= 0.85;
     const s = Math.sin(r.av.phase) * 0.7;
     r.av.legL.rotation.x = s; r.av.legR.rotation.x = -s; r.av.armL.rotation.x = -s; r.av.armR.rotation.x = s;
+    if (r.meal) { r.meal.t += dt; if (r.meal.t < MEAL_TIME) mealArm(r.av, r.meal.t, r.meal.kind); else r.meal = null; }
   }
 }
 
@@ -1481,6 +1818,19 @@ function renderPreview() {
   ctx.fillStyle = skin; ctx.fillRect(8, 30, 10, 32); ctx.fillRect(46, 30, 10, 32);
   ctx.fillStyle = col(arm[2], pants); ctx.fillRect(20, 64, 11, 40); ctx.fillRect(33, 64, 11, 40);
   ctx.fillStyle = col(arm[3], '#333'); ctx.fillRect(18, 100, 13, 10); ctx.fillRect(33, 100, 13, 10);
+  // военная форма на человечке
+  const on = (i, id) => arm[i]?.id === id;
+  const cloth = ctx.createPattern(camoCanvas(32, 32), 'repeat');
+  const rect = (color, x, y, w, h) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+  if (on(1, 263)) {
+    rect(cloth, 18, 28, 28, 36); rect(cloth, 8, 30, 10, 32); rect(cloth, 46, 30, 10, 32);
+    rect('#2f3a1c', 23, 30, 18, 14); // пластина жилета
+    for (const x of [20, 28, 36]) rect('#9a8a5c', x, 48, 8, 9);
+    for (const x of [8, 46]) rect('#1d1d1d', x, 54, 10, 10); // перчатки
+  }
+  if (on(2, 264)) { rect(cloth, 20, 64, 11, 40); rect(cloth, 33, 64, 11, 40); rect('#1d1d1d', 19, 62, 26, 4); rect('#2f3a1c', 20, 82, 11, 6); rect('#2f3a1c', 33, 82, 11, 6); }
+  if (on(3, 265)) { rect('#1d1d1d', 19, 96, 12, 14); rect('#1d1d1d', 33, 96, 12, 14); }
+  if (on(0, 262)) { rect(cloth, 20, 2, 24, 12); rect('#2f3a1c', 18, 13, 28, 3); rect('#fff', 24, 17, 4, 3); rect('#fff', 36, 17, 4, 3); }
   box.appendChild(c);
 }
 function bindGrid(el, bagArr, where, cols) {
@@ -1513,15 +1863,47 @@ function renderCreative() {
   let ids = tab.ids || [];
   if (q) ids = [...PLACEABLE, ...Object.keys(ITEMS).map(Number)].filter((id) => itemName(id).toLowerCase().includes(q));
   const list = $('creativeList'); list.innerHTML = '';
+  // самое нужное — в начале вкладки, без поиска и прокрутки
+  if (!q && tab.id === 'blocks') ids = [...new Set([B.CRAFTING_TABLE, B.FURNACE, B.ENCHANT, B.CHEST, B.DOOR, ...ids])];
+  if (!q && tab.id === 'tools') ids = [...new Set([...Object.keys(ITEMS).map(Number).filter((i) => ITEMS[i].weapon), 249, ...ids])];
+  // похожие предметы сложены в одну ячейку с «+»; нажатие раскрывает всю группу
+  const groups = new Map();
   for (const id of ids) {
-    const st = stack(id, 1);
-    const d = makeSlot(st, {}, (e) => {
-      send({ t: 'invCreative', id, button: e.button || 0 });
-      cursor = stack(id, e.button === 2 ? 1 : maxStack(id));
-      renderCursor();
-    });
-    list.appendChild(d);
+    const key = (!q && groupKey(id)) || id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(id);
   }
+  const give = (id) => {
+    const d = makeSlot(stack(id, 1), {}, () => {});
+    d.onclick = () => { // берём по отпусканию, чтобы пальцем можно было листать
+      send({ t: 'invCreative', id, button: 0 });
+      cursor = stack(id, maxStack(id));
+      renderCursor();
+    };
+    return d;
+  };
+  for (const [key, members] of groups) {
+    if (members.length < 2) { list.appendChild(give(members[0])); continue; }
+    const open = openGroups.has(key);
+    const head = makeSlot(stack(members[0], 1), {}, () => {});
+    head.dataset.group = key;
+    head.style.background = open ? '#5a9e4b' : '#a8a8a8';
+    const mark = document.createElement('b');
+    mark.textContent = open ? '−' : '+';
+    mark.style.cssText = 'position:absolute;right:1px;bottom:-3px;font-size:20px;line-height:20px;color:#fff;text-shadow:1px 1px 0 #000,-1px -1px 0 #000;pointer-events:none';
+    head.appendChild(mark);
+    head.onclick = () => { if (open) openGroups.delete(key); else openGroups.add(key); renderCreative(); };
+    list.appendChild(head);
+    if (open) for (const id of members) { const d = give(id); d.style.background = '#b9d4a8'; list.appendChild(d); }
+  }
+}
+// к какой группе относится предмет (по названию или слоту брони)
+const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары', 'конструктора', 'газировка'];
+const openGroups = new Set();
+function groupKey(id) {
+  if (ITEMS[id]?.armorSlot != null) return 'armor' + ITEMS[id].armorSlot;
+  const words = itemName(id).toLowerCase().split(/[^а-яёa-z]+/);
+  return GROUP_WORDS.find((w) => words.includes(w)) || null;
 }
 function renderInventory() {
   $('invTitle').textContent = workOpen ? 'Верстак' : (creative() ? 'Инвентарь — креатив' : 'Инвентарь');
@@ -1565,7 +1947,19 @@ function renderCursor() {
 function renderVitals() {
   const hbox = $('hearts'), abox = $('armorBar');
   if (!hbox) return;
-  if (creative()) { hbox.innerHTML = ''; abox.innerHTML = ''; return; }
+  let fbox = $('foodBar');
+  if (!fbox) { // полоска голода: яблочки под сердцами
+    fbox = document.createElement('div'); fbox.id = 'foodBar'; fbox.style.cssText = 'display:flex;gap:1px;height:18px';
+    hbox.after(fbox);
+  }
+  if (creative()) { hbox.innerHTML = ''; abox.innerHTML = ''; fbox.innerHTML = ''; return; }
+  fbox.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const s = document.createElement('span'), v = (me?.food ?? 20) - i * 2;
+    const fill = v >= 2 ? '#7ccf3a' : v >= 1 ? 'linear-gradient(90deg,#7ccf3a 50%,#333 50%)' : '#222';
+    s.style.cssText = `width:18px;height:16px;background:${fill};clip-path:polygon(45% 0,60% 0,58% 20%,80% 15%,100% 40%,92% 75%,72% 100%,50% 90%,28% 100%,8% 75%,0 40%,20% 15%,45% 22%)`;
+    fbox.appendChild(s);
+  }
   const hp = Math.max(0, Math.min(MAX_HEALTH, health));
   hbox.innerHTML = '';
   for (let i = 0; i < 10; i++) {
@@ -1604,9 +1998,76 @@ function toast(text, bad) {
   setTimeout(() => d.remove(), 3500);
   while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
 }
+// ----- блокировка, жалобы, меню игрока -----
+const readBlocked = () => { try { return JSON.parse(localStorage.getItem('bc_blocked')) || []; } catch { return []; } };
+const isBlocked = (nick) => readBlocked().includes(String(nick || '').toLowerCase());
+const recentChat = new Map(); // ник -> последнее сообщение
+function setBlocked(nick, on) {
+  const k = nick.toLowerCase(), list = readBlocked().filter((n) => n !== k);
+  if (on) list.push(k);
+  localStorage.setItem('bc_blocked', JSON.stringify(list));
+  for (const [id, r] of remotes) if (on && r.nick.toLowerCase() === k && skins.has(id)) { skins.set(id, 'c:3b7dd8,333a66'); applySkin(id); }
+  if (on) for (const d of $('chatLog').querySelectorAll('.msg')) if (d.dataset.from === k) d.remove();
+}
+function dialog(title) {
+  market(title, []);
+  const box = $('market');
+  for (const e of [...box.children]) if (e.textContent === 'Пока пусто') e.remove();
+  return (tag, text, onclick) => {
+    const e = document.createElement(tag); e.textContent = text || ''; if (onclick) e.onclick = onclick;
+    if (tag === 'button' || tag === 'a') e.style.cssText = 'display:inline-block;padding:8px 14px;margin:4px;font-size:16px';
+    if (tag === 'a') e.style.color = '#9fd0ff';
+    box.appendChild(e); return e;
+  };
+}
+function playersMenu() {
+  const add = dialog('Игроки и настройки');
+  const me = (localStorage.getItem('bc_nick') || '').toLowerCase(), names = new Map();
+  for (const r of remotes.values()) names.set(r.nick.toLowerCase(), r.nick);
+  for (const [k, v] of recentChat) if (!names.has(k)) names.set(k, v.nick);
+  for (const k of readBlocked()) if (!names.has(k)) names.set(k, k);
+  names.delete(me);
+  if (!names.size) add('p', 'Других игроков пока нет');
+  for (const [k, nick] of names) add('button', `${isBlocked(k) ? '🚫 ' : ''}${nick}`, () => playerMenu(nick));
+  add('h3', 'Информация');
+  add('a', 'Правила игры').href = 'rules.html';
+  add('a', 'Политика конфиденциальности').href = 'privacy.html';
+  add('p', '');
+  add('button', '🗑 Удалить аккаунт', deleteMenu);
+}
+function playerMenu(nick) {
+  const last = recentChat.get(nick.toLowerCase())?.text || '';
+  const add = dialog(nick);
+  if (last) add('p', `Последнее сообщение: «${last}»`);
+  add('button', isBlocked(nick) ? 'Разблокировать' : '🚫 Заблокировать', () => { setBlocked(nick, !isBlocked(nick)); playerMenu(nick); });
+  add('p', 'Заблокированный игрок: вы не видите его сообщения и скин.');
+  add('h3', 'Пожаловаться');
+  for (const reason of ['Оскорбления', 'Непристойный скин или ник', 'Спам или обман', 'Нарушение авторских прав', 'Другое'])
+    add('button', reason, () => { send({ t: 'report', nick, reason, text: last }); closeUI(); });
+}
+function deleteMenu() {
+  const add = dialog('Удалить аккаунт?');
+  add('p', 'Монеты, вещи, территории и прогресс пропадут навсегда. Постройки в мире останутся.');
+  add('button', 'Нет, оставить', () => closeUI());
+  add('button', 'Да, удалить навсегда', () => send({ t: 'deleteAccount' }));
+}
+function accountDeleted() {
+  const nick = (localStorage.getItem('bc_nick') || '').toLowerCase();
+  try { const all = JSON.parse(localStorage.getItem('bc_tokens') || '{}'); delete all[nick]; localStorage.setItem('bc_tokens', JSON.stringify(all)); } catch {}
+  for (const k of ['bc_nick', 'bc_skin', 'bc_notes', 'bc_chats', 'bc_blocked', 'bc_adminpw', 'bc_serverpw', 'bc_agree']) localStorage.removeItem(k);
+  ws.onclose = null;
+  alert('Аккаунт удалён');
+  location.reload();
+}
+
 function chatLine(m) {
+  if (!m.sys) {
+    if (isBlocked(m.from)) return;
+    recentChat.set(String(m.from).toLowerCase(), { nick: m.from, text: m.text });
+  }
   const d = document.createElement('div');
   d.className = 'msg' + (m.sys ? ' sys ' + (m.kind || '') : '');
+  if (!m.sys) d.dataset.from = String(m.from).toLowerCase();
   if (m.sys) d.textContent = m.text;
   else { const n = document.createElement('span'); n.className = 'nick' + (m.admin ? ' adm' : ''); n.textContent = `<${m.admin ? '★' : ''}${m.from}> `; d.appendChild(n); d.appendChild(document.createTextNode(m.text)); }
   const log = $('chatLog'); log.appendChild(d);
@@ -1775,6 +2236,7 @@ addEventListener('wheel', (e) => { if (started && !uiOpen) select(sel + Math.sig
 
 // ======================= Сенсорное управление =======================
 const joy = { x: 0, y: 0, id: null };
+let finger = null; // { id, x, y } — палец, которым ломают или ставят
 const touchState = { jump: false, down: false, break: false, place: false };
 if (isTouch) {
   const J = $('joy'), K = $('joyKnob');
@@ -1790,15 +2252,45 @@ if (isTouch) {
   const endJoy = (e) => { for (const t of e.changedTouches) if (t.identifier === joy.id) { joy.id = null; joy.x = joy.y = 0; K.style.left = K.style.top = '40px'; } };
   J.addEventListener('touchend', endJoy); J.addEventListener('touchcancel', endJoy);
   // обзор пальцем по экрану
+  // палец по экрану: вести — обзор, держать — ломать, короткий тап — поставить/использовать
   const looks = new Map();
-  renderer.domElement.addEventListener('touchstart', (e) => { for (const t of e.changedTouches) looks.set(t.identifier, [t.clientX, t.clientY]); });
+  const HOLD = 280, SLOP = 14;
+  renderer.domElement.addEventListener('touchstart', (e) => {
+    for (const t of e.changedTouches) {
+      const l = { id: t.identifier, x: t.clientX, y: t.clientY, sx: t.clientX, sy: t.clientY, at: e.timeStamp, moved: false, holding: false };
+      l.timer = setTimeout(() => {
+        if (l.moved || finger || uiOpen || ride) return;
+        l.holding = true; finger = { id: l.id, x: l.x, y: l.y }; touchState.break = true;
+      }, HOLD);
+      looks.set(l.id, l);
+    }
+  });
   renderer.domElement.addEventListener('touchmove', (e) => {
     e.preventDefault();
     for (const t of e.changedTouches) { const l = looks.get(t.identifier); if (!l) continue;
-      P.yaw -= (t.clientX - l[0]) * 0.006; P.pitch -= (t.clientY - l[1]) * 0.006;
-      P.pitch = Math.max(-1.55, Math.min(1.55, P.pitch)); looks.set(t.identifier, [t.clientX, t.clientY]); }
+      if (Math.hypot(t.clientX - l.sx, t.clientY - l.sy) > SLOP) l.moved = true;
+      if (l.holding) { if (finger) { finger.x = t.clientX; finger.y = t.clientY; } }
+      else if (l.moved) { P.yaw -= (t.clientX - l.x) * 0.006; P.pitch -= (t.clientY - l.y) * 0.006; P.pitch = Math.max(-1.55, Math.min(1.55, P.pitch)); }
+      l.x = t.clientX; l.y = t.clientY; }
   }, { passive: false });
-  const endLook = (e) => { for (const t of e.changedTouches) looks.delete(t.identifier); };
+  const tap = (l) => {
+    if (uiOpen || ride) return;
+    if (ITEMS[heldId()]?.damage) { send({ t: 'attack' }); swing = 1; return; }
+    finger = { id: l.id, x: l.x, y: l.y };
+    const t = raycast(creative() ? 6 : 5);
+    finger = null;
+    if (t) doPlace(t);
+    else if (heldId()) doPlace({ x: Math.floor(P.pos.x), y: Math.floor(P.pos.y), z: Math.floor(P.pos.z), n: [0, 0, 0], id: B.AIR }); // еда, телефон и т.п.
+  };
+  const endLook = (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      const l = looks.get(t.identifier); if (!l) continue;
+      clearTimeout(l.timer); looks.delete(t.identifier);
+      if (l.holding) { touchState.break = false; finger = null; }
+      if (e.type === 'touchend' && !l.moved && e.timeStamp - l.at < HOLD) tap(l);
+    }
+  };
   renderer.domElement.addEventListener('touchend', endLook); renderer.domElement.addEventListener('touchcancel', endLook);
   document.querySelectorAll('#touch button').forEach((b) => {
     const k = b.dataset.k;
@@ -1819,7 +2311,8 @@ if (isTouch) {
 }
 
 // ======================= Сеть =======================
-function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+function buzz(ms) { try { navigator.vibrate?.(ms); } catch {} }
+function send(m) { if (m.t === 'break') buzz(20); if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function token(nick) {
   let all = {}; try { all = JSON.parse(localStorage.getItem('bc_tokens') || '{}'); } catch {}
   const k = nick.toLowerCase();
@@ -1834,11 +2327,15 @@ $('serverPw').value = localStorage.getItem('bc_serverpw') || '';
 $('password').value = localStorage.getItem('bc_adminpw') || ''; // пароль владельца запоминается на этом устройстве
 fetch('/config').then((r) => r.json()).then((c) => { if (c.passwordRequired) $('serverPwBox').classList.remove('hidden'); }).catch(() => {});
 $('playBtn').onclick = join;
+$('agree').checked = localStorage.getItem('bc_agree') === '1';
+navigator.serviceWorker?.register('sw.js').catch(() => {});
 setTimeout(() => $('nick').focus(), 50);
 
 function join() {
   const nick = $('nick').value.trim();
   if (!nick) { $('joinError').textContent = 'Введите ник'; return; }
+  if (!$('agree').checked) { $('joinError').textContent = 'Отметьте, что принимаете правила'; return; }
+  localStorage.setItem('bc_agree', '1');
   $('joinError').textContent = 'Подключение…';
   $('playBtn').disabled = true;
   if (ws) try { ws.close(); } catch {}
@@ -1871,11 +2368,25 @@ function handle(m, nick) {
     }
     case 'dimension': applyDimension(m); break;
     case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
-    case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
+    case 'accountDeleted': accountDeleted(); break;
+    case 'health': if (m.health < health) buzz(120); health = m.health; if (me) me.health = health; renderVitals(); break;
     case 'shot': showShot(m); break;
+    case 'plates': drawPlates(m.dim, m.list); break;
+    case 'anim': { const r = remotes.get(m.id); if (r) r.meal = { kind: m.kind, t: 0 }; break; }
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
+    case 'board': drawBoard(m); break;
+    case 'sizes': setSizes(m.list); break;
+    case 'time': dayShift = m.shift; break;
+    case 'info': {
+      market(m.title, m.rows.filter((r) => r[1]));
+      const box = $('market');
+      if (!m.rows.some((r) => r[1])) box.lastChild.remove();
+      const text = document.createElement('div'); text.textContent = m.rows.filter((r) => !r[1]).map((r) => r[0]).join('\n');
+      text.style.cssText = 'white-space:pre-wrap;line-height:1.7'; box.appendChild(text);
+      break;
+    }
     case 'ids': toggleIds(); break;
     case 'drops': drawDrops(m.list); break;
     case 'claim': claimMenu(m); break;
@@ -2096,10 +2607,12 @@ function frame(now) {
     } else if (portalTimer > 0) portalTimer = 0;
     else portalTimer = Math.min(0, portalTimer + dt);
   }
-  const eye = P.sneak && !P.flying ? 1.32 : 1.62;
+  const eye = seat?.lie ? 0.35 : (P.sneak && !P.flying ? 1.32 : 1.62) * mySize;
   camera.position.set(P.pos.x, P.pos.y + eye, P.pos.z);
+  eyePos.copy(camera.position);
   if (scene.userData.cloudMesh) scene.userData.cloudMesh.position.set(P.pos.x, 95, P.pos.z);
   camera.rotation.set(P.pitch, P.yaw, 0);
+  updateView(dt);
   const tf = P.sprint && (P.vel.x ** 2 + P.vel.z ** 2) > 20 ? 80 : 70;
   if (Math.abs(camera.fov - tf) > 0.1) { camera.fov += (tf - camera.fov) * Math.min(1, dt * 8); camera.updateProjectionMatrix(); }
   if (active) interact(rdt); else { outline.visible = false; crackMesh.visible = false; target = active ? target : raycast(5); if (target) { outline.visible = true; outline.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5); } }
@@ -2109,6 +2622,9 @@ function frame(now) {
   const bob = Math.sin(now / 1000 * 10) * 0.02 * Math.min(1, walk / 4);
   hand.position.set(0.55 + bob, -0.5 - Math.abs(bob) - Math.sin(swing * Math.PI) * 0.15, -0.9 - Math.sin(swing * Math.PI) * 0.1);
   hand.rotation.x = -Math.sin(swing * Math.PI) * 0.6;
+  glove.visible = bag?.armor?.[1]?.id === 263;
+  glove.position.set(0.42 + bob, -0.31 - Math.abs(bob) - Math.sin(swing * Math.PI) * 0.12, -0.72 - Math.sin(swing * Math.PI) * 0.1);
+  updateMeal(dt);
   updateRemotes(dt);
   for (let i = shotEffects.length - 1; i >= 0; i--) {
     const effect = shotEffects[i];
@@ -2121,6 +2637,8 @@ function frame(now) {
   }
   scene.userData.clouds.offset.x += dt * 0.002;
   updateNight();
+  updateSnow(dt);
+  if (board) board.mesh.visible = currentDim === 'overworld';
   moveBots();
   showCoords();
   placeVideos();
