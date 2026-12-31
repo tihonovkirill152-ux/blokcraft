@@ -423,6 +423,7 @@ function physics(dt) {
   P.sneak = !!(keys.ShiftLeft || keys.ShiftRight || touchState.down);
   if (fwd <= 0) P.sprint = false;
   if (keys.ControlLeft && fwd > 0) P.sprint = true;
+  if (!creative() && (me?.food ?? 20) <= 6) P.sprint = false; // голодный не бегает
   const fluidSamples = [0.2, 0.9, 1.6].map((y) => getBlock(Math.floor(P.pos.x), Math.floor(P.pos.y + y), Math.floor(P.pos.z)));
   P.inWater = fluidSamples.includes(B.WATER) || fluidSamples.includes(B.LAVA);
   let speed = (P.flying ? (P.sprint ? 21 : 10.9) : P.sneak ? 1.3 : P.sprint ? 5.6 : 4.317) + armorSpeedBonus(bag);
@@ -1402,7 +1403,6 @@ const MEAL_TIME = 1.3;
 const crumbs = [];
 function consume(kind, id) {
   if (meal) return;
-  if (kind === 'eat' && me && me.health >= MAX_HEALTH) return toast('Вы не голодны');
   meal = { kind, id, t: 0 };
   send({ t: 'anim', kind });
 }
@@ -1947,7 +1947,19 @@ function renderCursor() {
 function renderVitals() {
   const hbox = $('hearts'), abox = $('armorBar');
   if (!hbox) return;
-  if (creative()) { hbox.innerHTML = ''; abox.innerHTML = ''; return; }
+  let fbox = $('foodBar');
+  if (!fbox) { // полоска голода: яблочки под сердцами
+    fbox = document.createElement('div'); fbox.id = 'foodBar'; fbox.style.cssText = 'display:flex;gap:1px;height:18px';
+    hbox.after(fbox);
+  }
+  if (creative()) { hbox.innerHTML = ''; abox.innerHTML = ''; fbox.innerHTML = ''; return; }
+  fbox.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const s = document.createElement('span'), v = (me?.food ?? 20) - i * 2;
+    const fill = v >= 2 ? '#7ccf3a' : v >= 1 ? 'linear-gradient(90deg,#7ccf3a 50%,#333 50%)' : '#222';
+    s.style.cssText = `width:18px;height:16px;background:${fill};clip-path:polygon(45% 0,60% 0,58% 20%,80% 15%,100% 40%,92% 75%,72% 100%,50% 90%,28% 100%,8% 75%,0 40%,20% 15%,45% 22%)`;
+    fbox.appendChild(s);
+  }
   const hp = Math.max(0, Math.min(MAX_HEALTH, health));
   hbox.innerHTML = '';
   for (let i = 0; i < 10; i++) {
