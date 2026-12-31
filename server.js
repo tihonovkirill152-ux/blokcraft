@@ -1,4 +1,4 @@
-// Сервер браузерного Майнкрафта: Express + WebSocket
+// Сервер игры «Мир Кирилла»: Express + WebSocket
 import express from 'express';
 import http from 'http';
 import fs from 'fs';
@@ -309,7 +309,7 @@ const app = express();
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules/three/build')));
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/mods.json', (req, res) => res.sendFile(path.join(__dirname, 'mods.json')));
-app.get('/config', (req, res) => res.json({ passwordRequired: !!SERVER_PASSWORD }));
+app.get('/config', (req, res) => res.json({ passwordRequired: !!SERVER_PASSWORD, contact: process.env.CONTACT_EMAIL || '' }));
 app.get('/health', (req, res) => res.json({ ok: true, online: clients.size }));
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
@@ -1674,6 +1674,55 @@ function generator(c, reply) {
 }
 
 // кланы, лидеры, задания, подарок и босс
+// ----- жалобы и удаление аккаунта -----
+const reportsFile = path.join(path.dirname(PLAYERS_FILE), 'reports.json');
+let reports = readJSON(reportsFile, []) || [];
+const saveReports = () => { try { fs.writeFileSync(reportsFile, JSON.stringify(reports)); } catch {} };
+function addReport(ws, c, m) {
+  const target = String(m.nick || '').toLowerCase();
+  const note = (text, kind = 'info') => send(ws, { t: 'chat', sys: true, kind, text });
+  if (!players[target] || target === c.key) return note('Игрок не найден', 'error');
+  if (Date.now() - (c.lastReport || 0) < 15000) return note('Жалобу можно отправлять раз в 15 секунд', 'error');
+  c.lastReport = Date.now();
+  const r = { at: new Date().toISOString(), from: c.key, target, reason: String(m.reason || '').slice(0, 40), text: String(m.text || '').slice(0, 200) };
+  reports.push(r); reports = reports.slice(-200); saveReports();
+  console.log('ЖАЛОБА', JSON.stringify(r));
+  for (const [w2, o] of clients) if (o.rec.admin || o.rec.owner) send(w2, { t: 'chat', sys: true, kind: 'admin', text: `Новая жалоба на ${players[target].nick}. Посмотреть: /reports` });
+  note('Жалоба отправлена');
+}
+function showReports(ws, c) {
+  const note = (text) => send(ws, { t: 'chat', sys: true, kind: 'admin', text });
+  if (!c.rec.admin && !c.rec.owner) return note('Только для админов');
+  if (!reports.length) return note('Жалоб нет');
+  for (const r of reports.slice(-10)) note(`${r.at.slice(5, 16).replace('T', ' ')} на ${r.target} от ${r.from}: ${r.reason}${r.text ? ` «${r.text}»` : ''}`);
+  note('Наказать: /ban ник');
+}
+function deleteAccount(ws, c) {
+  const key = c.key;
+  c.gone = true;
+  delete players[key];
+  for (const p of Object.values(players)) if (p.botOf === key) delete p.botOf;
+  const list = claimList();
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].owner === key) list.splice(i, 1);
+    else list[i].members = list[i].members.filter((k) => k !== key);
+  }
+  try { fs.writeFileSync(path.join(path.dirname(PLAYERS_FILE), 'claims.json'), JSON.stringify(list)); } catch {}
+  for (const [name, q] of Object.entries(clans)) {
+    q.members = q.members.filter((k) => k !== key);
+    q.invites = (q.invites || []).filter((k) => k !== key);
+    if (!q.members.length) delete clans[name]; else if (q.leader === key) q.leader = q.members[0];
+  }
+  saveClans();
+  reports = reports.filter((r) => r.target !== key);
+  for (const r of reports) if (r.from === key) r.from = 'удалённый игрок';
+  saveReports();
+  saveAll();
+  backupNow();
+  send(ws, { t: 'accountDeleted' });
+  ws.close();
+}
+
 const clansFile = path.join(path.dirname(PLAYERS_FILE), 'clans.json');
 const clans = readJSON(clansFile, {}) || {};
 const saveClans = () => { try { fs.writeFileSync(clansFile, JSON.stringify(clans)); } catch {} };
@@ -1787,6 +1836,7 @@ function handleCommand(ws, c, text) {
   const parseDim = (s) => ({ overworld: 'overworld', world: 'overworld', мир: 'overworld', nether: 'nether', ад: 'nether', hell: 'nether', end: 'end', энд: 'end' }[String(s || '').toLowerCase()]);
   switch (cmd) {
     case 'promo': case 'kill': case 'clear': ownerCommand(ws, c, cmd, parts, reply); break;
+    case 'reports': showReports(ws, c); break;
     case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply, ws); break;
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
@@ -1927,8 +1977,11 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (c.gone) return;
     const w = W(c.dim);
     switch (m.t) {
+      case 'report': addReport(ws, c, m); break;
+      case 'deleteAccount': deleteAccount(ws, c); break;
       case 'skin': {
         const v = String(m.skin || '');
         if (v.length < 20000 && /^(c:[0-9a-f]{6},[0-9a-f]{6}|data:image\/png;base64,[A-Za-z0-9+\/=]+)$/.test(v)) { c.skin = v; broadcast({ t: 'skin', id: c.id, skin: v }); }
