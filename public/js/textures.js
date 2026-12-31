@@ -161,6 +161,14 @@ if (WINTER) {
 T[57] = paint((x, y, r) => (y % 8 === 0 || x % 8 === 0) ? jitter(rgb(150, 28, 40), r, 8) : jitter(rgb(190, 40, 52), r, 12), 152);
 T[58] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 ? rgb(200, 205, 215) : jitter(rgb(240, 242, 246), r, 8), 153);
 
+// 59–63 — гладкий цветной пластик для кирпичиков конструктора
+[[214, 52, 52], [44, 105, 214], [245, 196, 36], [52, 160, 82], [232, 234, 238]].forEach((c, i) => {
+  T[59 + i] = paint((x, y) => {
+    const k = x === 0 || y === 0 ? 1.14 : x === 15 || y === 15 ? 0.72 : 1;
+    return rgb(...c.map((v) => Math.min(255, Math.round(v * k))));
+  }, 170 + i);
+});
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   c.width = TILE * COLS; c.height = TILE * ROWS;

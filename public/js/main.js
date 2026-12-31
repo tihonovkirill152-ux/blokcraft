@@ -238,6 +238,8 @@ function buildChunk(cx, cz) {
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
     if (isBed(id)) { addBed(S, x, y, z, id); continue; }
+    if (BLOCKS[id].toy && getBlock(x, y + 1, z) === B.AIR) // шипы видны, только если сверху пусто
+      for (const u of [0.14, 0.58]) for (const v of [0.14, 0.58]) addBox(S, x, y, z, [u, 1, v], [u + 0.28, 1.14, v + 0.28], BLOCKS[id].tex[0]);
     const water = id === B.WATER || id === B.LAVA || id === B.PORTAL || id === B.END_PORTAL;
     const waterTop = (id === B.WATER && getBlock(x, y + 1, z) !== B.WATER) || (id === B.LAVA && getBlock(x, y + 1, z) !== B.LAVA);
     for (const f of FACES) {
@@ -315,7 +317,7 @@ function blockGeometry(id) {
 
 // ======================= Игрок и физика =======================
 const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false, flying: false, sprint: false, sneak: false, inWater: false };
-const PW = 0.3, PH = 1.8;
+let PW = 0.3, PH = 1.8, mySize = 1;
 const canFly = () => !!(me && me.flight);
 const creative = () => !!(me && me.creative);
 
@@ -330,6 +332,14 @@ function collides(px, py, pz) {
     if (!h || py < y + h - 0.0001) return true;
   }
   return false;
+}
+function setSizes(list) {
+  for (const [id, size] of list) {
+    if (id !== myId) { remotes.get(id)?.av.group.scale.setScalar(size); continue; }
+    if (size === mySize) continue;
+    mySize = size; PW = 0.3 * size; PH = 1.8 * size;
+    for (let i = 0; i < 4 && collides(P.pos.x, P.pos.y, P.pos.z); i++) P.pos.y = Math.floor(P.pos.y) + 1; // чтобы не застрять
+  }
 }
 function groundBelow(px, py, pz) { return collides(px, py - 0.05, pz); }
 
@@ -1750,7 +1760,7 @@ function renderCreative() {
   }
 }
 // к какой группе относится предмет (по названию или слоту брони)
-const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары'];
+const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары', 'конструктора'];
 const openGroups = new Set();
 function groupKey(id) {
   if (ITEMS[id]?.armorSlot != null) return 'armor' + ITEMS[id].armorSlot;
@@ -2142,6 +2152,7 @@ function handle(m, nick) {
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
     case 'board': drawBoard(m); break;
+    case 'sizes': setSizes(m.list); break;
     case 'time': dayShift = m.shift; break;
     case 'info': {
       market(m.title, m.rows.filter((r) => r[1]));
@@ -2371,7 +2382,7 @@ function frame(now) {
     } else if (portalTimer > 0) portalTimer = 0;
     else portalTimer = Math.min(0, portalTimer + dt);
   }
-  const eye = seat?.lie ? 0.35 : P.sneak && !P.flying ? 1.32 : 1.62;
+  const eye = seat?.lie ? 0.35 : (P.sneak && !P.flying ? 1.32 : 1.62) * mySize;
   camera.position.set(P.pos.x, P.pos.y + eye, P.pos.z);
   if (scene.userData.cloudMesh) scene.userData.cloudMesh.position.set(P.pos.x, 95, P.pos.z);
   camera.rotation.set(P.pitch, P.yaw, 0);
