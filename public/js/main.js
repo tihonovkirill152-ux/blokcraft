@@ -88,6 +88,46 @@ const matWater = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, t
   scene.userData.cloudMesh = clouds;
 }
 
+// ======================= Вид от 3 лица =======================
+let view = 0, camBack = 0, selfAv = null, selfLook = ''; // 0 — из глаз, 1 — сзади, 2 — спереди
+const eyePos = new THREE.Vector3();
+const viewBtn = document.createElement('button');
+viewBtn.id = 'viewBtn'; viewBtn.textContent = '👁'; viewBtn.title = 'Сменить вид';
+viewBtn.style.cssText = 'position:fixed;top:8px;left:calc(55% + 62px);z-index:50;font-size:22px;padding:8px 12px;display:none';
+viewBtn.onclick = () => { view = (view + 1) % 3; viewBtn.blur(); };
+document.body.appendChild(viewBtn);
+function updateView(dt) {
+  viewBtn.style.display = window.__game?.ready && !uiOpen ? '' : 'none';
+  // руку от первого лица рисуем на отдельном слое, чтобы прятать её целиком
+  for (const part of camera.children) part.traverse((o) => o.layers.set(1));
+  if (view) camera.layers.disable(1); else camera.layers.enable(1);
+  if (!view) { camBack = 0; if (selfAv) selfAv.group.visible = false; return; }
+  const skinData = localStorage.getItem('bc_skin') || '';
+  if (!selfAv) { selfAv = makeAvatar({ nick: me?.nick || '', armor: [0, 0, 0, 0] }); selfAv.label.visible = false; selfLook = ''; }
+  const armor = bag.armor.map((st) => st?.id || 0);
+  const look = skinData + armor.join();
+  if (look !== selfLook) { selfLook = look; applyAvatarArmor(selfAv, armor); if (skinData) applySkin(null, selfAv, skinData); }
+  const g = selfAv.group;
+  g.visible = true; g.scale.setScalar(mySize);
+  g.position.set(P.pos.x, P.pos.y, P.pos.z); g.rotation.y = P.yaw;
+  selfAv.head.rotation.x = P.pitch;
+  const speed = Math.hypot(P.vel.x, P.vel.z);
+  selfAv.phase = speed > 0.5 ? selfAv.phase + dt * speed * 2 : 0;
+  const step = Math.sin(selfAv.phase) * 0.7;
+  selfAv.legL.rotation.x = step; selfAv.legR.rotation.x = -step; selfAv.armL.rotation.x = -step; selfAv.armR.rotation.x = step;
+  // камера отъезжает, пока не упрётся в блок
+  const dir = new THREE.Vector3(0, 0, view === 1 ? 1 : -1).applyEuler(camera.rotation);
+  const at = eyePos.clone();
+  camBack = 0;
+  while (camBack < 4 * mySize + 0.5) {
+    const next = at.clone().addScaledVector(dir, 0.15);
+    if (solidAt(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) break;
+    at.copy(next); camBack += 0.15;
+  }
+  camera.position.copy(at);
+  if (view === 2) camera.rotation.set(-P.pitch, P.yaw + Math.PI, 0);
+}
+
 // ======================= Снегопад =======================
 const SNOW_BOX = 40, SNOW_TOP = 24;
 let snowfall = null;
@@ -431,9 +471,13 @@ let spawn = null;
 
 // ======================= Raycast =======================
 function raycast(maxDist) {
-  const o = camera.position, d = new THREE.Vector3(0, 0, -1);
+  let o = camera.position;
+  const d = new THREE.Vector3(0, 0, -1);
+  if (view === 2) { o = eyePos; d.applyEuler(new THREE.Euler(P.pitch, P.yaw, 0, 'YXZ')); }
+  else if (view === 1) maxDist += camBack;
   // на телефоне целимся туда, где палец
-  if (finger) { camera.updateMatrixWorld(); d.set(finger.x / innerWidth * 2 - 1, 1 - finger.y / innerHeight * 2, 0.5).unproject(camera).sub(o).normalize(); }
+  if (view === 2) { /* спереди целимся взглядом персонажа */ }
+  else if (finger) { camera.updateMatrixWorld(); d.set(finger.x / innerWidth * 2 - 1, 1 - finger.y / innerHeight * 2, 0.5).unproject(camera).sub(o).normalize(); }
   else d.applyQuaternion(camera.quaternion);
   let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z);
   const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
@@ -763,8 +807,8 @@ function runGame(url) {
   box.append(close, f);
 }
 const skins = new Map();
-function applySkin(id) {
-  const r = remotes.get(id), v = skins.get(id);
+function applySkin(id, ownAv, ownSkin) {
+  const r = ownAv ? { av: ownAv } : remotes.get(id), v = ownAv ? ownSkin : skins.get(id);
   if (!r || !v) return;
   const av = r.av;
   const worn = av.armor || [];
@@ -2384,8 +2428,10 @@ function frame(now) {
   }
   const eye = seat?.lie ? 0.35 : (P.sneak && !P.flying ? 1.32 : 1.62) * mySize;
   camera.position.set(P.pos.x, P.pos.y + eye, P.pos.z);
+  eyePos.copy(camera.position);
   if (scene.userData.cloudMesh) scene.userData.cloudMesh.position.set(P.pos.x, 95, P.pos.z);
   camera.rotation.set(P.pitch, P.yaw, 0);
+  updateView(dt);
   const tf = P.sprint && (P.vel.x ** 2 + P.vel.z ** 2) > 20 ? 80 : 70;
   if (Math.abs(camera.fov - tf) > 0.1) { camera.fov += (tf - camera.fov) * Math.min(1, dt * 8); camera.updateProjectionMatrix(); }
   if (active) interact(rdt); else { outline.visible = false; crackMesh.visible = false; target = active ? target : raycast(5); if (target) { outline.visible = true; outline.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5); } }
