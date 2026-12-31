@@ -160,6 +160,8 @@ function boardData() {
   const top = (title, val) => ({ title, rows: Object.values(players).map((p) => [p.nick, val(p) || 0]).sort((a, b) => b[1] - a[1]).slice(0, 5) });
   return { t: 'board', pos: [MID - 9.5, GROUND + 4, MID + 3], cols: [top('Монеты', (p) => p.coins), top('Зомби', (p) => p.stats?.zombies), top('Боссы', (p) => p.stats?.bosses)] };
 }
+const sizeList = () => [...clients.values()].map((o) => [o.id, o.rec.size || 1]);
+setInterval(() => broadcast({ t: 'sizes', list: sizeList() }), 2000).unref();
 setInterval(() => { broadcast(boardData(), undefined, 'overworld'); broadcast({ t: 'time', shift: dayShift }); }, 5000).unref();
 
 function buildSpawn() {
@@ -1722,6 +1724,13 @@ function community(ws, c, cmd, parts, reply) {
   const info = (title, rows) => send(ws, { t: 'info', title, rows });
   const arg = String(parts[2] || '').toLowerCase();
   if (cmd === 'boss') return c.rec.owner ? (spawnBoss() || reply('Босс уже на карте')) : reply('Босс приходит каждый час');
+  if (cmd === 'size' || cmd === 'side') {
+    const size = Number(String(parts[1] || '').replace(',', '.'));
+    if (!(size >= 0.5 && size <= 2)) return reply('Напишите размер от 0.5 до 2, например: /size 0.5 (обычный: 1)');
+    c.rec.size = size;
+    broadcast({ t: 'sizes', list: sizeList() });
+    return reply(`Ваш размер теперь ${size}`);
+  }
   if (cmd === 'top') {
     const list = Object.entries(players);
     const top = (title, val) => [[title], ...list.map(([, p]) => [p.nick, val(p) || 0]).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, v], i) => [`${i + 1}. ${n} — ${v}`])];
@@ -1786,7 +1795,7 @@ function handleCommand(ws, c, text) {
     case 'dm': dm(ws, c, parts, reply); break;
     case 'drink': drink(ws, c, reply); break;
     case 'door': door(ws, c, parts, reply); break;
-    case 'top': case 'clan': case 'c': case 'daily': case 'подарок': case 'quests': case 'задания': case 'boss': community(ws, c, cmd, parts, reply); break;
+    case 'top': case 'clan': case 'c': case 'daily': case 'подарок': case 'quests': case 'задания': case 'boss': case 'size': case 'side': community(ws, c, cmd, parts, reply); break;
     case 'генератор': generator(c, reply); break;
     case 'bucket': bucket(ws, c, parts, reply); break;
     case '/wand': case '/pos': case '/set': case '/id': builder(ws, c, cmd, parts, reply); break;
