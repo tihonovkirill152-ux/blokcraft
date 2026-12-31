@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_CHUNKS, WORLD_SIZE, PLACEABLE, WINTER, BED_DIRS, isBed, bedPartner } from './worldgen.js';
 import { makeAtlas, blockIcon, crackTextures, COLS, ROWS, toolIcon } from './textures.js';
-import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, armorSpeedBonus, registerModItems, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
+import { I, ITEMS, itemName, RECIPES, canCraft, breakMultiplier, GIVEABLE, DIMS, isTool, isArmor, emptyInv, migrateInv, countsOf, countOf, clickSlot, peekCraft, armorPoints, armorSpeedBonus, registerModItems, NEW_FOOD, DRINKS, MAX_HEALTH, CREATIVE_TABS, maxDur, maxStack, stack } from './items.js';
 
 const modsResponse = await fetch('/mods.json');
 if (!modsResponse.ok) throw new Error(`Не удалось загрузить mods.json (${modsResponse.status})`);
@@ -115,6 +115,7 @@ function updateView(dt) {
   selfAv.phase = speed > 0.5 ? selfAv.phase + dt * speed * 2 : 0;
   const step = Math.sin(selfAv.phase) * 0.7;
   selfAv.legL.rotation.x = step; selfAv.legR.rotation.x = -step; selfAv.armL.rotation.x = -step; selfAv.armR.rotation.x = step;
+  if (meal) mealArm(selfAv, meal.t, meal.kind);
   // камера отъезжает, пока не упрётся в блок
   const dir = new THREE.Vector3(0, 0, view === 1 ? 1 : -1).applyEuler(camera.rotation);
   const at = eyePos.clone();
@@ -278,6 +279,12 @@ function buildChunk(cx, cz) {
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
     if (isBed(id)) { addBed(S, x, y, z, id); continue; }
+    if (id === B.TABLE) { // столешница на четырёх ножках
+      const tile = BLOCKS[id].tex[0];
+      addBox(S, x, y, z, [0, 0.66, 0], [1, 0.8, 1], tile);
+      for (const u of [0.07, 0.79]) for (const v of [0.07, 0.79]) addBox(S, x, y, z, [u, 0, v], [u + 0.14, 0.66, v + 0.14], tile);
+      continue;
+    }
     if (BLOCKS[id].toy && getBlock(x, y + 1, z) === B.AIR) // шипы видны, только если сверху пусто
       for (const u of [0.14, 0.58]) for (const v of [0.14, 0.58]) addBox(S, x, y, z, [u, 1, v], [u + 0.28, 1.14, v + 0.28], BLOCKS[id].tex[0]);
     const water = id === B.WATER || id === B.LAVA || id === B.PORTAL || id === B.END_PORTAL;
@@ -1388,6 +1395,59 @@ function updateHand() {
   }
 }
 
+// ----- анимация еды и питья -----
+let meal = null; // { kind, id, t }
+const MEAL_TIME = 1.3;
+const crumbs = [];
+function consume(kind, id) {
+  if (meal) return;
+  if (kind === 'eat' && me && me.health >= MAX_HEALTH) return toast('Вы не голодны');
+  meal = { kind, id, t: 0 };
+  send({ t: 'anim', kind });
+}
+function updateMeal(dt) {
+  for (let i = crumbs.length - 1; i >= 0; i--) {
+    const c = crumbs[i]; c.life -= dt; c.vel.y -= 2.5 * dt; c.mesh.position.addScaledVector(c.vel, dt);
+    if (c.life <= 0) { camera.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); crumbs.splice(i, 1); }
+  }
+  if (!meal) { handItem.position.set(0.42, -0.32, -0.7); handItem.rotation.set(0.25, -0.7, -0.5); return; }
+  if (heldId() !== meal.id) { meal = null; return; } // убрали из руки
+  meal.t += dt;
+  const k = Math.min(1, meal.t / 0.25), shake = Math.sin(meal.t * 22);
+  handItem.position.set(0.42 - 0.36 * k, -0.32 + 0.08 * k + (meal.kind === 'eat' ? shake * 0.025 : 0), -0.7 + 0.08 * k);
+  handItem.rotation.set(0.25 + (meal.kind === 'drink' ? 0.5 * k : 0), -0.7 * (1 - k), -0.5 + (meal.kind === 'drink' ? 1.3 * k : 0.4 * k));
+  if (meal.t > 0.3 && view === 0 && Math.random() < dt * 14) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.014), new THREE.MeshBasicMaterial({ color: meal.kind === 'eat' ? 0xd99a4e : 0x8fd0ff, depthTest: false, transparent: true }));
+    mesh.renderOrder = 12; mesh.position.set(0.05 + (Math.random() - 0.5) * 0.15, -0.28, -0.6); camera.add(mesh);
+    crumbs.push({ mesh, life: 0.4, vel: new THREE.Vector3((Math.random() - 0.5) * 0.5, meal.kind === 'eat' ? Math.random() * 0.4 : 0, 0) });
+  }
+  if (meal.t >= MEAL_TIME) { send({ t: 'chat', text: meal.kind === 'eat' ? '/eat' : '/drink' }); meal = null; }
+}
+// рука ко рту у других игроков и у себя при виде сбоку
+function mealArm(av, t, kind) { av.armR.rotation.x = (kind === 'drink' ? 2.1 : 1.7) + Math.sin(t * 22) * (kind === 'drink' ? 0.05 : 0.2); }
+
+// ----- вещи на столах -----
+const plateMeshes = new Map();
+function drawPlates(dim, list) {
+  if (dim !== currentDim) return;
+  const alive = new Set();
+  for (const [x, y, z, id] of list) {
+    const key = `${dim},${x},${y},${z},${id}`; alive.add(key);
+    if (plateMeshes.has(key)) continue;
+    let mesh;
+    if (!ITEMS[id] && BLOCKS[id]?.tex) {
+      mesh = new THREE.Mesh(blockGeometry(id), new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5 }));
+      mesh.scale.setScalar(0.38); mesh.position.set(x + 0.5, y + 1, z + 0.5);
+    } else {
+      const tex = new THREE.CanvasTexture(iconSrc(id)); tex.magFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+      mesh = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaTest: 0.5 }));
+      mesh.scale.setScalar(0.5); mesh.position.set(x + 0.5, y + 1.03, z + 0.5);
+    }
+    scene.add(mesh); plateMeshes.set(key, mesh);
+  }
+  for (const [key, mesh] of plateMeshes) if (!alive.has(key)) { scene.remove(mesh); plateMeshes.delete(key); }
+}
+
 // ======================= Ломание/установка =======================
 let target = null, breakProg = 0, breakTarget = '', mouseL = false, mouseR = false, actCooldown = 0, attackCooldown = 0, placeCooldown = 0;
 function breakTime(id) { if (creative()) return 0; const h = BLOCKS[id].hardness; if (!isFinite(h)) return Infinity; return Math.max(0.05, (h * 1.5) / breakMultiplier(heldId(), id) / (held()?.ench?.includes(243) ? 2 : 1)); }
@@ -1423,9 +1483,10 @@ function doPlace(t) {
   const held = heldId();
   const gadget = { 234: 'Телефон', 235: 'Samsung Galaxy 11', 236: 'iPhone 18', 237: 'Планшет' }[held];
   if (gadget) { device(gadget); placeCooldown = 0.6; return; }
-  if (held >= 270 && held <= 282) { send({ t: 'chat', text: '/drink' }); placeCooldown = 0.9; return; }
+  if (t.id === B.TABLE && !touchState.down) { send({ t: 'table', x: t.x, y: t.y, z: t.z }); swing = 1; placeCooldown = 0.5; return; }
+  if ((held >= 270 && held <= 282) || DRINKS[held]) { consume('drink', held); placeCooldown = 0.9; return; }
   if (held === 249) { orbitalMenu(); placeCooldown = 0.6; return; }
-  if (held === 231 || held === 232 || (held >= 250 && held <= 257)) { send({ t: 'chat', text: '/eat' }); placeCooldown = 0.8; return; }
+  if (held === 231 || held === 232 || (held >= 250 && held <= 257) || NEW_FOOD[held]) { consume('eat', held); placeCooldown = 0.8; return; }
   if ([233, 238, 239, 258, 259, 283].includes(held)) { send({ t: 'chat', text: held === 283 ? '/car use' : '/car place' }); placeCooldown = 0.8; return; }
   if (t.id === B.DOOR || t.id === B.DOOR_OPEN) { send({ t: 'chat', text: `/door use ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
   if (held === B.DOOR) { send({ t: 'chat', text: `/door place ${t.x} ${t.y + 1} ${t.z}` }); placeCooldown = 0.6; return; }
@@ -1663,6 +1724,7 @@ function updateRemotes(dt) {
     if (r.moving && !r.fly) r.av.phase += dt * 9; else r.av.phase *= 0.85;
     const s = Math.sin(r.av.phase) * 0.7;
     r.av.legL.rotation.x = s; r.av.legR.rotation.x = -s; r.av.armL.rotation.x = -s; r.av.armR.rotation.x = s;
+    if (r.meal) { r.meal.t += dt; if (r.meal.t < MEAL_TIME) mealArm(r.av, r.meal.t, r.meal.kind); else r.meal = null; }
   }
 }
 
@@ -2296,6 +2358,8 @@ function handle(m, nick) {
     case 'accountDeleted': accountDeleted(); break;
     case 'health': if (m.health < health) buzz(120); health = m.health; if (me) me.health = health; renderVitals(); break;
     case 'shot': showShot(m); break;
+    case 'plates': drawPlates(m.dim, m.list); break;
+    case 'anim': { const r = remotes.get(m.id); if (r) r.meal = { kind: m.kind, t: 0 }; break; }
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
     case 'dm': gotDm(m); break;
@@ -2547,6 +2611,7 @@ function frame(now) {
   hand.rotation.x = -Math.sin(swing * Math.PI) * 0.6;
   glove.visible = bag?.armor?.[1]?.id === 263;
   glove.position.set(0.42 + bob, -0.31 - Math.abs(bob) - Math.sin(swing * Math.PI) * 0.12, -0.72 - Math.sin(swing * Math.PI) * 0.1);
+  updateMeal(dt);
   updateRemotes(dt);
   for (let i = shotEffects.length - 1; i >= 0; i--) {
     const effect = shotEffects[i];
