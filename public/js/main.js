@@ -810,6 +810,7 @@ const skins = new Map();
 function applySkin(id, ownAv, ownSkin) {
   const r = ownAv ? { av: ownAv } : remotes.get(id), v = ownAv ? ownSkin : skins.get(id);
   if (!r || !v) return;
+  if (!ownAv && isBlocked(r.nick) && v !== 'c:3b7dd8,333a66') return;
   const av = r.av;
   const worn = av.armor || [];
   if (v.startsWith('c:')) {
@@ -847,6 +848,10 @@ function skinSetup() {
     b.id = 'skinBtn'; b.textContent = '👕';
     b.style.cssText = 'position:fixed;top:8px;left:55%;z-index:50;font-size:22px;padding:8px 12px';
     b.onclick = skinMenu; document.body.appendChild(b);
+    const p = document.createElement('button');
+    p.id = 'playersBtn'; p.textContent = '🛡';
+    p.style.cssText = 'position:fixed;top:8px;left:calc(55% + 124px);z-index:50;font-size:22px;padding:8px 12px';
+    p.onclick = playersMenu; document.body.appendChild(p);
   }
   sendSkin();
   if (!localStorage.getItem('bc_skin')) skinMenu();
@@ -1063,6 +1068,7 @@ function digGame(wrap, info, btn, key) {
 const readChats = () => { try { return JSON.parse(localStorage.getItem('bc_chats')) || {}; } catch { return {}; } };
 let chatDraw = null;
 function gotDm(m) {
+  if (isBlocked(m.from)) return;
   const mine = m.from === localStorage.getItem('bc_nick'), friend = (mine ? m.to : m.from).toLowerCase(), all = readChats();
   all[friend] = [...(all[friend] || []), `${m.from}: ${m.text}`].slice(-30);
   localStorage.setItem('bc_chats', JSON.stringify(all));
@@ -1892,9 +1898,76 @@ function toast(text, bad) {
   setTimeout(() => d.remove(), 3500);
   while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
 }
+// ----- блокировка, жалобы, меню игрока -----
+const readBlocked = () => { try { return JSON.parse(localStorage.getItem('bc_blocked')) || []; } catch { return []; } };
+const isBlocked = (nick) => readBlocked().includes(String(nick || '').toLowerCase());
+const recentChat = new Map(); // ник -> последнее сообщение
+function setBlocked(nick, on) {
+  const k = nick.toLowerCase(), list = readBlocked().filter((n) => n !== k);
+  if (on) list.push(k);
+  localStorage.setItem('bc_blocked', JSON.stringify(list));
+  for (const [id, r] of remotes) if (on && r.nick.toLowerCase() === k && skins.has(id)) { skins.set(id, 'c:3b7dd8,333a66'); applySkin(id); }
+  if (on) for (const d of $('chatLog').querySelectorAll('.msg')) if (d.dataset.from === k) d.remove();
+}
+function dialog(title) {
+  market(title, []);
+  const box = $('market');
+  for (const e of [...box.children]) if (e.textContent === 'Пока пусто') e.remove();
+  return (tag, text, onclick) => {
+    const e = document.createElement(tag); e.textContent = text || ''; if (onclick) e.onclick = onclick;
+    if (tag === 'button' || tag === 'a') e.style.cssText = 'display:inline-block;padding:8px 14px;margin:4px;font-size:16px';
+    if (tag === 'a') e.style.color = '#9fd0ff';
+    box.appendChild(e); return e;
+  };
+}
+function playersMenu() {
+  const add = dialog('Игроки и настройки');
+  const me = (localStorage.getItem('bc_nick') || '').toLowerCase(), names = new Map();
+  for (const r of remotes.values()) names.set(r.nick.toLowerCase(), r.nick);
+  for (const [k, v] of recentChat) if (!names.has(k)) names.set(k, v.nick);
+  for (const k of readBlocked()) if (!names.has(k)) names.set(k, k);
+  names.delete(me);
+  if (!names.size) add('p', 'Других игроков пока нет');
+  for (const [k, nick] of names) add('button', `${isBlocked(k) ? '🚫 ' : ''}${nick}`, () => playerMenu(nick));
+  add('h3', 'Информация');
+  add('a', 'Правила игры').href = 'rules.html';
+  add('a', 'Политика конфиденциальности').href = 'privacy.html';
+  add('p', '');
+  add('button', '🗑 Удалить аккаунт', deleteMenu);
+}
+function playerMenu(nick) {
+  const last = recentChat.get(nick.toLowerCase())?.text || '';
+  const add = dialog(nick);
+  if (last) add('p', `Последнее сообщение: «${last}»`);
+  add('button', isBlocked(nick) ? 'Разблокировать' : '🚫 Заблокировать', () => { setBlocked(nick, !isBlocked(nick)); playerMenu(nick); });
+  add('p', 'Заблокированный игрок: вы не видите его сообщения и скин.');
+  add('h3', 'Пожаловаться');
+  for (const reason of ['Оскорбления', 'Непристойный скин или ник', 'Спам или обман', 'Нарушение авторских прав', 'Другое'])
+    add('button', reason, () => { send({ t: 'report', nick, reason, text: last }); closeUI(); });
+}
+function deleteMenu() {
+  const add = dialog('Удалить аккаунт?');
+  add('p', 'Монеты, вещи, территории и прогресс пропадут навсегда. Постройки в мире останутся.');
+  add('button', 'Нет, оставить', () => closeUI());
+  add('button', 'Да, удалить навсегда', () => send({ t: 'deleteAccount' }));
+}
+function accountDeleted() {
+  const nick = (localStorage.getItem('bc_nick') || '').toLowerCase();
+  try { const all = JSON.parse(localStorage.getItem('bc_tokens') || '{}'); delete all[nick]; localStorage.setItem('bc_tokens', JSON.stringify(all)); } catch {}
+  for (const k of ['bc_nick', 'bc_skin', 'bc_notes', 'bc_chats', 'bc_blocked', 'bc_adminpw', 'bc_serverpw', 'bc_agree']) localStorage.removeItem(k);
+  ws.onclose = null;
+  alert('Аккаунт удалён');
+  location.reload();
+}
+
 function chatLine(m) {
+  if (!m.sys) {
+    if (isBlocked(m.from)) return;
+    recentChat.set(String(m.from).toLowerCase(), { nick: m.from, text: m.text });
+  }
   const d = document.createElement('div');
   d.className = 'msg' + (m.sys ? ' sys ' + (m.kind || '') : '');
+  if (!m.sys) d.dataset.from = String(m.from).toLowerCase();
   if (m.sys) d.textContent = m.text;
   else { const n = document.createElement('span'); n.className = 'nick' + (m.admin ? ' adm' : ''); n.textContent = `<${m.admin ? '★' : ''}${m.from}> `; d.appendChild(n); d.appendChild(document.createTextNode(m.text)); }
   const log = $('chatLog'); log.appendChild(d);
@@ -2138,7 +2211,8 @@ if (isTouch) {
 }
 
 // ======================= Сеть =======================
-function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+function buzz(ms) { try { navigator.vibrate?.(ms); } catch {} }
+function send(m) { if (m.t === 'break') buzz(20); if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function token(nick) {
   let all = {}; try { all = JSON.parse(localStorage.getItem('bc_tokens') || '{}'); } catch {}
   const k = nick.toLowerCase();
@@ -2153,11 +2227,15 @@ $('serverPw').value = localStorage.getItem('bc_serverpw') || '';
 $('password').value = localStorage.getItem('bc_adminpw') || ''; // пароль владельца запоминается на этом устройстве
 fetch('/config').then((r) => r.json()).then((c) => { if (c.passwordRequired) $('serverPwBox').classList.remove('hidden'); }).catch(() => {});
 $('playBtn').onclick = join;
+$('agree').checked = localStorage.getItem('bc_agree') === '1';
+navigator.serviceWorker?.register('sw.js').catch(() => {});
 setTimeout(() => $('nick').focus(), 50);
 
 function join() {
   const nick = $('nick').value.trim();
   if (!nick) { $('joinError').textContent = 'Введите ник'; return; }
+  if (!$('agree').checked) { $('joinError').textContent = 'Отметьте, что принимаете правила'; return; }
+  localStorage.setItem('bc_agree', '1');
   $('joinError').textContent = 'Подключение…';
   $('playBtn').disabled = true;
   if (ws) try { ws.close(); } catch {}
@@ -2190,7 +2268,8 @@ function handle(m, nick) {
     }
     case 'dimension': applyDimension(m); break;
     case 'inv': applyBag(m, me); renderHotbar(); renderVitals(); updateHand(); if (uiOpen === 'inv') renderInventory(); break;
-    case 'health': health = m.health; if (me) me.health = health; renderVitals(); break;
+    case 'accountDeleted': accountDeleted(); break;
+    case 'health': if (m.health < health) buzz(120); health = m.health; if (me) me.health = health; renderVitals(); break;
     case 'shot': showShot(m); break;
     case 'furnace': market(`Печка · уголь: ${m.coal}`, m.rows.map((r) => [`${itemName(r.from)} (${r.have}) + уголь → ${itemName(r.to)}`, 'Переплавить', `/furnace ${r.i}`])); break;
     case 'homes': homes(m); break;
