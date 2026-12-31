@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { backupNow } from './backup.js'; // до чтения сохранений
 import { createGenerator, BLOCKS, B, CHUNK, HEIGHT, WORLD_SIZE, PLACEABLE, findPortalFrame, portalCells, SEA, WINTER, BED_DIRS, isBed, bedPartner } from './public/js/worldgen.js';
-import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, registerModItems, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
+import { I, ITEMS, DIMS, DIM_IDS, isDim, canHarvest, dropFor, STARTER, RECIPES, canCraft, applyCraft, parseItem, itemName, GIVEABLE, isTool, isArmor, migrateInv, addToInv, takeFromInv, countsOf, countOf, clickSlot, returnCraftItems, wearHeld, wearStack, armorPoints, damageAfterArmor, registerModItems, NEW_FOOD, DRINKS, MAX_HEALTH, maxDur, maxStack, stack } from './public/js/items.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -861,7 +861,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { dumplings: [289, 1, 60], pancakes: [290, 1, 45], olivier: [291, 1, 70], mandarin: [292, 3, 20], gingerbread: [293, 3, 30], borsch: [294, 1, 70], tea: [295, 1, 15], cocoa: [296, 1, 30], compote: [297, 1, 20], lemonade: [298, 1, 25], milk: [299, 1, 20], juice: [300, 1, 25], dinner_table: [61, 1, 80], apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1120,7 +1120,7 @@ function box(ws, c, parts, reply) {
 }
 function eat(ws, c, reply) {
   const item = c.rec.inventory.hotbar[c.rec.sel | 0];
-  const FOOD = { 231: 4, 232: 8, 250: 3, 251: 9, 252: 10, 253: 12, 254: 2, 255: 7, 256: 4, 257: 5 };
+  const FOOD = { ...NEW_FOOD, 231: 4, 232: 8, 250: 3, 251: 9, 252: 10, 253: 12, 254: 2, 255: 7, 256: 4, 257: 5 };
   if (!item || !FOOD[item.id]) return;
   if (c.rec.health >= MAX_HEALTH) return reply('Вы не голодны');
   c.rec.health = Math.min(MAX_HEALTH, c.rec.health + FOOD[item.id]);
@@ -1380,6 +1380,11 @@ const POTIONS = { 270: ['str', 1, 180], 271: ['str', 2, 180], 272: ['str', 3, 18
 const fx = (c, name) => (c.fx?.[name]?.end > Date.now() ? c.fx[name].lvl : 0);
 function drink(ws, c, reply) {
   const item = c.rec.inventory.hotbar[c.rec.sel | 0], p = item && POTIONS[item.id];
+  if (item && DRINKS[item.id]) {
+    c.rec.health = Math.min(MAX_HEALTH, c.rec.health + DRINKS[item.id]);
+    if (!c.rec.creative) takeFromInv(c.rec.inventory, item.id, 1);
+    pushInv(ws, c.rec); pushState(c.key); scheduleSave(); return reply(`Выпито: ${itemName(item.id)}`);
+  }
   if (!p) return;
   const [name, lvl, sec] = p;
   (c.fx ||= {})[name] = { lvl, end: Date.now() + sec * 1000 };
@@ -1732,6 +1737,45 @@ function deleteAccount(ws, c) {
   ws.close();
 }
 
+// ----- предметы на обеденных столах -----
+const platesFile = path.join(path.dirname(PLAYERS_FILE), 'plates.json');
+const plates = readJSON(platesFile, {}) || {};
+const savePlates = () => { try { fs.writeFileSync(platesFile, JSON.stringify(plates)); } catch {} };
+function giveBack(rec, st) {
+  const inv = ensureInv(rec);
+  for (const list of [inv.hotbar, inv.slots]) { const i = list.findIndex((s) => !s); if (i >= 0) { list[i] = st; return true; } }
+  const same = [...inv.hotbar, ...inv.slots].find((s) => s.id === st.id && s.n < maxStack(st.id));
+  if (same && maxStack(st.id) > 1) { same.n++; return true; }
+  return false;
+}
+const platesFor = (dim) => Object.entries(plates).filter(([k]) => k.startsWith(dim + ',')).map(([k, st]) => [...k.split(',').slice(1).map(Number), st.id]);
+function sendPlates(dim) { broadcast({ t: 'plates', dim, list: platesFor(dim) }, null, dim); }
+function useTable(ws, c, m) {
+  const { x, y, z } = m, key = `${c.dim},${x},${y},${z}`, inv = c.rec.inventory, sel = c.rec.sel | 0;
+  if (![x, y, z].every(Number.isInteger) || Math.hypot(x + 0.5 - c.pos.x, y - c.pos.y, z + 0.5 - c.pos.z) > 8 || W(c.dim).getBlock(x, y, z) !== B.TABLE) return;
+  const note = (text) => send(ws, { t: 'chat', sys: true, kind: 'error', text });
+  if (protectedFrom(c.key, c.dim, x, y, z)) return note('Это чужая территория, дом или спавн');
+  if (plates[key]) {
+    if (!giveBack(c.rec, plates[key])) return note('В инвентаре нет места');
+    delete plates[key];
+  } else {
+    const item = inv.hotbar[sel];
+    if (!item) return;
+    plates[key] = { ...item, n: 1 };
+    if (!c.rec.creative && --item.n <= 0) inv.hotbar[sel] = null;
+  }
+  pushInv(ws, c.rec); scheduleSave(); savePlates(); sendPlates(c.dim);
+}
+setInterval(() => { // убрать вещи со сломанных столов и напомнить всем, что где лежит
+  let changed = false;
+  for (const k of Object.keys(plates)) {
+    const [dim, x, y, z] = k.split(',');
+    if (W(dim).getBlock(+x, +y, +z) !== B.TABLE) { delete plates[k]; changed = true; }
+  }
+  if (changed) savePlates();
+  for (const dim of new Set([...clients.values()].map((c) => c.dim))) sendPlates(dim);
+}, 1000);
+
 const clansFile = path.join(path.dirname(PLAYERS_FILE), 'clans.json');
 const clans = readJSON(clansFile, {}) || {};
 const saveClans = () => { try { fs.writeFileSync(clansFile, JSON.stringify(clans)); } catch {} };
@@ -1990,6 +2034,10 @@ wss.on('connection', (ws) => {
     const w = W(c.dim);
     switch (m.t) {
       case 'report': addReport(ws, c, m); break;
+      case 'table': useTable(ws, c, m); break;
+      case 'anim':
+        if (Date.now() - (c.lastAnim || 0) > 800) { c.lastAnim = Date.now(); broadcast({ t: 'anim', id: c.id, kind: m.kind === 'drink' ? 'drink' : 'eat' }, ws, c.dim); }
+        break;
       case 'deleteAccount': deleteAccount(ws, c); break;
       case 'skin': {
         const v = String(m.skin || '');
@@ -2041,6 +2089,8 @@ wss.on('connection', (ws) => {
           return send(ws, { t: 'block', dim: c.dim, x, y, z, id });
         }
         const tool = toolForBreak(c.rec, m);
+        const plateKey = `${c.dim},${x},${y},${z}`;
+        if (id === B.TABLE && plates[plateKey] && giveBack(c.rec, plates[plateKey])) { delete plates[plateKey]; savePlates(); pushInv(ws, c.rec); }
         let nb = B.AIR;
         if (id !== B.LAVA && y <= 20) for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
           const n = w.getBlock(x + dx, y + dy, z + dz);
