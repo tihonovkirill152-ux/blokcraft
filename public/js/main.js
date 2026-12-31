@@ -98,6 +98,7 @@ viewBtn.onclick = () => { view = (view + 1) % 3; viewBtn.blur(); };
 document.body.appendChild(viewBtn);
 function updateView(dt) {
   viewBtn.style.display = window.__game?.ready && !uiOpen ? '' : 'none';
+  if ($('playersBtn')) $('playersBtn').style.display = viewBtn.style.display; // не закрывает инвентарь
   // руку от первого лица рисуем на отдельном слое, чтобы прятать её целиком
   for (const part of camera.children) part.traverse((o) => o.layers.set(1));
   if (view) camera.layers.disable(1); else camera.layers.enable(1);
@@ -1897,7 +1898,7 @@ function renderCreative() {
   }
 }
 // к какой группе относится предмет (по названию или слоту брони)
-const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары', 'конструктора'];
+const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары', 'конструктора', 'газировка'];
 const openGroups = new Set();
 function groupKey(id) {
   if (ITEMS[id]?.armorSlot != null) return 'armor' + ITEMS[id].armorSlot;
