@@ -757,14 +757,19 @@ function applySkin(id) {
   const r = remotes.get(id), v = skins.get(id);
   if (!r || !v) return;
   const av = r.av;
+  const worn = av.armor || [];
   if (v.startsWith('c:')) {
     const [shirt, pants] = v.slice(2).split(',').map((h) => parseInt(h, 16));
     av.shirtColor = shirt; av.pantsColor = pants;
+    uniform(av, []);
     for (const [m, c] of [[av.body, shirt], [av.legL, pants], [av.legR, pants]]) m.material.color?.setHex(c);
+    applyAvatarArmor(av, worn);
     return;
   }
   const img = new Image();
   img.onload = () => {
+    const now = av.armor || [];
+    uniform(av, []);
     const part = (mesh, u, v0, w, h, d) => {
       const face = (x, y, fw, fh) => {
         const c = document.createElement('canvas'); c.width = fw; c.height = fh;
@@ -777,6 +782,7 @@ function applySkin(id) {
     part(av.head, 0, 0, 8, 8, 8); part(av.body, 16, 16, 8, 12, 4);
     for (const m of [av.armL, av.armR]) part(m, 40, 16, 4, 12, 4);
     for (const m of [av.legL, av.legR]) part(m, 0, 16, 4, 12, 4);
+    uniform(av, now);
   };
   img.src = v;
 }
@@ -1465,6 +1471,36 @@ function makeAvatar(info) {
   applyAvatarArmor(av, info.armor);
   return av;
 }
+// свой пиксельный камуфляж для военной формы
+function camoCanvas(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#56682f'; g.fillRect(0, 0, w, h);
+  let n = 12345; const rnd = (m) => (n = (n * 75 + 74) % 65537) % m;
+  for (const color of ['#2f3a1c', '#8a7a4f', '#6f8040', '#3d2f1f'])
+    for (let i = 0; i < (w * h) / 40; i++) { g.fillStyle = color; const x = rnd(w), y = rnd(h); g.fillRect(x, y, 2 + rnd(3), 2); g.fillRect(x + 1, y + 2, 2, 1 + rnd(2)); }
+  return c;
+}
+let camoMat = null;
+function camo() {
+  if (!camoMat) {
+    const map = new THREE.CanvasTexture(camoCanvas(16, 16)); map.magFilter = map.minFilter = THREE.NearestFilter; map.colorSpace = THREE.SRGBColorSpace;
+    camoMat = new THREE.MeshLambertMaterial({ map });
+  }
+  return camoMat;
+}
+// форма заменяет обычную одежду; без брони возвращается скин игрока
+function dress(mesh, on) {
+  if (on && mesh.material !== camoMat) { mesh.userData.civil = mesh.material; mesh.material = camo(); }
+  else if (!on && mesh.material === camoMat) mesh.material = mesh.userData.civil;
+}
+function uniform(av, armor) {
+  if (!av) return;
+  av.armor = armor;
+  const jacket = armor[1] === 263, trousers = armor[2] === 264;
+  for (const m of [av.body, av.armL, av.armR]) dress(m, jacket);
+  for (const m of [av.legL, av.legR]) dress(m, trousers);
+}
 // военная экипировка (262–265): каждая часть комплекта видна отдельно
 function militaryGear(av, armor) {
   if (!av) return;
@@ -1498,6 +1534,7 @@ function militaryGear(av, armor) {
 function applyAvatarArmor(av, armor) {
   militaryGear(av, armor || []);
   if (!av) return;
+  uniform(av, []); // сначала снимаем форму, чтобы красить обычную одежду
   const [h, c, l, b] = armor || [0, 0, 0, 0];
   if (c && ITEMS[c]?.color != null) av.body.material.color?.set(ITEMS[c].color);
   else av.body.material.color?.setHex(av.shirtColor);
@@ -1509,6 +1546,7 @@ function applyAvatarArmor(av, armor) {
     av.bootL.visible = av.bootR.visible = true;
     av.bootL.material.color?.set(ITEMS[b].color); av.bootR.material.color?.set(ITEMS[b].color);
   } else av.bootL.visible = av.bootR.visible = false;
+  uniform(av, armor || []);
 }
 if (!scene.userData.lights) {
   scene.add(new THREE.AmbientLight(0xffffff, 1.6));
@@ -1632,6 +1670,19 @@ function renderPreview() {
   ctx.fillStyle = skin; ctx.fillRect(8, 30, 10, 32); ctx.fillRect(46, 30, 10, 32);
   ctx.fillStyle = col(arm[2], pants); ctx.fillRect(20, 64, 11, 40); ctx.fillRect(33, 64, 11, 40);
   ctx.fillStyle = col(arm[3], '#333'); ctx.fillRect(18, 100, 13, 10); ctx.fillRect(33, 100, 13, 10);
+  // военная форма на человечке
+  const on = (i, id) => arm[i]?.id === id;
+  const cloth = ctx.createPattern(camoCanvas(32, 32), 'repeat');
+  const rect = (color, x, y, w, h) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+  if (on(1, 263)) {
+    rect(cloth, 18, 28, 28, 36); rect(cloth, 8, 30, 10, 32); rect(cloth, 46, 30, 10, 32);
+    rect('#2f3a1c', 23, 30, 18, 14); // пластина жилета
+    for (const x of [20, 28, 36]) rect('#9a8a5c', x, 48, 8, 9);
+    for (const x of [8, 46]) rect('#1d1d1d', x, 54, 10, 10); // перчатки
+  }
+  if (on(2, 264)) { rect(cloth, 20, 64, 11, 40); rect(cloth, 33, 64, 11, 40); rect('#1d1d1d', 19, 62, 26, 4); rect('#2f3a1c', 20, 82, 11, 6); rect('#2f3a1c', 33, 82, 11, 6); }
+  if (on(3, 265)) { rect('#1d1d1d', 19, 96, 12, 14); rect('#1d1d1d', 33, 96, 12, 14); }
+  if (on(0, 262)) { rect(cloth, 20, 2, 24, 12); rect('#2f3a1c', 18, 13, 28, 3); rect('#fff', 24, 17, 4, 3); rect('#fff', 36, 17, 4, 3); }
   box.appendChild(c);
 }
 function bindGrid(el, bagArr, where, cols) {
