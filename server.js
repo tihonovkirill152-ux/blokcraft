@@ -544,7 +544,7 @@ function respawnPlayer(c, cause) {
 }
 function tickSurvival(c) {
   if (!c || c.rec.creative) { c.fallFrom = c.pos.y; return; }
-  if (c.pos.fly || c.rec.flight && c.pos.fly) { c.fallFrom = c.pos.y; return; }
+  if (c.pos.fly || vehicleOf(c)) { c.fallFrom = c.pos.y; return; }
   const w = W(c.dim);
   const bx = Math.floor(c.pos.x), bz = Math.floor(c.pos.z);
   const by = Math.floor(c.pos.y - 0.01);
@@ -861,7 +861,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1424,10 +1424,18 @@ function duplicate(ws, c, parts, reply) {
   for (const list of [inv.hotbar, inv.slots]) for (let i = 0; i < list.length && made < n; i++) if (!list[i]) { list[i] = { ...item }; made++; }
   pushInv(ws, c.rec); scheduleSave(); reply(`Сделано ключей: ${made}. Отдайте их другу через /ayk`);
 }
+// транспорт: предмет -> вид (0 машина, 1 мотоцикл, 2 снегоход, 3 лодка, 4 вертолёт)
+const VEH_ITEMS = { 233: 0, 238: 1, 239: 2, 258: 3, 259: 4 };
+const VEH = [['Машина', 3], ['Мотоцикл', 1], ['Снегоход', 1], ['Лодка', 2], ['Вертолёт', 3]]; // название, мест для пассажиров
+const vehicleOf = (c) => world2.cars.find((q) => q.driver === c.id || q.riders?.includes(c.id));
 function car(ws, c, parts, reply) {
   const inv = c.rec.inventory, sel = c.rec.sel | 0, item = inv.hotbar[sel];
   const mine = world2.cars.find((q) => q.driver === c.id || q.riders?.includes(c.id));
   if (mine) { // выйти может и водитель, и пассажир
+    if (mine.kind === 4) { // из вертолёта выходят только на земле
+      const w = W(c.dim), x = Math.floor(mine.x), z = Math.floor(mine.z);
+      if (![0, 1, 2].some((d) => BLOCKS[w.getBlock(x, Math.floor(mine.y - 0.01) - d, z)]?.solid)) return reply('Сначала приземлитесь', 'error');
+    }
     if (mine.driver === c.id) mine.driver = null; else mine.riders = mine.riders.filter((i) => i !== c.id);
     return saveLocks();
   }
@@ -1437,22 +1445,23 @@ function car(ws, c, parts, reply) {
     const hasKey = (v) => [...inv.hotbar, ...inv.slots].some((k) => k?.id === 283 && k.lock === v.lock);
     const own = around.find((v) => !v.driver && hasKey(v));
     if (own) { own.riders = (own.riders || []).filter((i) => i !== c.id); own.driver = c.id; return; }
-    const ride = around.find((v) => v.driver && (v.riders?.length || 0) < 3);
+    const ride = around.find((v) => v.driver && (v.riders?.length || 0) < VEH[v.kind || 0][1]);
     if (ride) { (ride.riders ||= []).push(c.id); return; }
-    return reply(around.length ? 'Сначала должен сесть водитель с ключом (или мест нет)' : 'Подойдите к машине', 'error');
+    return reply(around.length ? 'Сначала должен сесть водитель с ключом (или мест нет)' : 'Подойдите к транспорту', 'error');
   }
   if (parts[1] === 'place') {
-    if (item?.id !== 233) return;
-    if (world2.cars.length >= 20) return reply('Слишком много машин', 'error');
+    const kind = VEH_ITEMS[item?.id];
+    if (kind === undefined) return;
+    if (world2.cars.length >= 30) return reply('Слишком много транспорта', 'error');
     const lock = newId();
-    world2.cars.push({ id: newId(), lock, dim: c.dim, x: c.pos.x - Math.sin(c.pos.ry) * 3, y: c.pos.y, z: c.pos.z - Math.cos(c.pos.ry) * 3, ry: c.pos.ry, driver: null });
+    world2.cars.push({ id: newId(), kind, lock, dim: c.dim, x: c.pos.x - Math.sin(c.pos.ry) * 3, y: c.pos.y, z: c.pos.z - Math.cos(c.pos.ry) * 3, ry: c.pos.ry, driver: null });
     inv.hotbar[sel] = { id: 283, n: 1, lock };
     pushInv(ws, c.rec); scheduleSave(); saveLocks();
-    return reply(`Машина поставлена. Ключ ID ${lock} у вас в руке: подойдите и нажмите ■`);
+    return reply(`${VEH[kind][0]}: готово. Ключ ID ${lock} у вас в руке: подойдите и нажмите 🚗`);
   }
   if (item?.id !== 283) return;
   const q = world2.cars.find((v) => v.lock === item.lock && v.dim === c.dim && !v.driver && Math.hypot(v.x - c.pos.x, v.z - c.pos.z) < 6);
-  if (!q) return reply('Подойдите к своей машине', 'error');
+  if (!q) return reply('Подойдите к своему транспорту', 'error');
   q.driver = c.id;
 }
 setInterval(() => {
@@ -1462,7 +1471,7 @@ setInterval(() => {
     const c = [...clients.values()].find((o) => o.id === q.driver);
     if (!c || c.dim !== q.dim) q.driver = null; else Object.assign(q, { x: c.pos.x, y: c.pos.y, z: c.pos.z, ry: c.pos.ry });
   }
-  broadcast({ t: 'cars', list: world2.cars.map((q) => [q.id, q.dim, q.x, q.y, q.z, q.ry, q.driver, q.riders || []]) });
+  broadcast({ t: 'cars', list: world2.cars.map((q) => [q.id, q.dim, q.x, q.y, q.z, q.ry, q.driver, q.riders || [], q.kind || 0]) });
 }, 200);
 
 // Pro+: 1000 монет за игровой день (20 минут), помощник бьёт зомби рядом с хозяином
@@ -1585,7 +1594,7 @@ function builder(ws, c, cmd, parts, reply) {
     const list = [inv.hotbar, inv.slots].find((l) => l.some((v) => !v));
     if (!list) return reply('Инвентарь полон', 'error');
     list[list.findIndex((v) => !v)] = { id: 288, n: 1 }; pushInv(ws, c.rec); scheduleSave();
-    return reply('Топорик выдан: нажмите ■ по двум углам, затем //set 0 или //set #номер');
+    return reply('Топорик выдан: тапните по двум углам, затем //set 0 или //set #номер');
   }
   if (cmd === '/pos') {
     if (inv.hotbar[c.rec.sel | 0]?.id !== 288) return;
@@ -1878,11 +1887,11 @@ function handleCommand(ws, c, text) {
       if (!near()) bigtv(ws, c, reply);
       if (!near()) break;
       if (!countOf(c.rec.inventory, 230)) { addInv(c.rec, 230, 1); pushInv(ws, c.rec); scheduleSave(); }
-      reply('Пульт в инвентаре. Возьмите его в руку и нажмите ■');
+      reply('Пульт в инвентаре. Возьмите его в руку и тапните по экрану');
       break;
     }
     case 'pad': pad(ws, c, parts, reply); break;
-    case 'phone': reply('Телефон: купите в /buy или возьмите в креативе, затем нажмите ■ с ним в руке'); break;
+    case 'phone': reply('Телефон: купите в /buy или возьмите в креативе, затем тапните по экрану с ним в руке'); break;
     case 'abuse': abuse(c, parts, reply); break;
     case 'furnace': furnace(ws, c, parts, reply); break;
     case 'help': case 'помощь': {
