@@ -922,23 +922,98 @@ function skinMenu() {
   box.appendChild(file);
 }
 const zombieMeshes = new Map();
-const zGeo = new THREE.BoxGeometry(1, 1, 1);
-const zMats = [0x4f8a3c, 0x2e7d8c, 0x2b2f6b].map((color) => new THREE.MeshLambertMaterial({ color }));
+// модели из коробок: [ширина, высота, длина, цвет, x, y, z]; лицом в сторону -z
+const pair = (w, h, d, color, x, y, z) => [[w, h, d, color, -x, y, z], [w, h, d, color, x, y, z]];
+const legs = (color, x, z, h = 0.35, w = 0.16) => [...pair(w, h, w, color, x, h / 2, -z), ...pair(w, h, w, color, x, h / 2, z)];
+const MONSTER_PARTS = [
+  // зомби
+  [[0.5, 0.5, 0.5, 0x4f8a3c, 0, 1.75, 0], [0.5, 0.75, 0.25, 0x2e7d8c, 0, 1.12, 0], ...pair(0.22, 0.22, 0.7, 0x4f8a3c, 0.36, 1.35, -0.3), ...pair(0.24, 0.75, 0.25, 0x2b2f6b, 0.13, 0.37, 0), ...pair(0.09, 0.07, 0.02, 0x111111, 0.12, 1.8, -0.26)],
+  // сугробник: три снежных кома с ледяными рожками
+  [[0.9, 0.7, 0.8, 0xeef6ff, 0, 0.35, 0], [0.65, 0.55, 0.6, 0xdcecfb, 0, 0.97, 0], [0.5, 0.45, 0.5, 0xeef6ff, 0, 1.47, 0], ...pair(0.1, 0.32, 0.1, 0x7fd0ff, 0.18, 1.83, 0), ...pair(0.1, 0.08, 0.02, 0x14306a, 0.11, 1.52, -0.26), [0.26, 0.05, 0.02, 0x14306a, 0, 1.36, -0.26], ...pair(0.5, 0.12, 0.12, 0x8a6a4a, 0.55, 1.05, 0)],
+  // многоног: плоское тело и восемь лапок
+  [[0.8, 0.35, 0.9, 0x4a2a5e, 0, 0.45, 0.1], [0.45, 0.3, 0.35, 0x633a7c, 0, 0.45, -0.5], ...pair(0.1, 0.1, 0.02, 0xffe23a, 0.1, 0.52, -0.68), ...[-0.25, 0.03, 0.31, 0.59].flatMap((z) => [...pair(0.45, 0.07, 0.07, 0x2d183a, 0.6, 0.48, z), ...pair(0.07, 0.48, 0.07, 0x2d183a, 0.82, 0.24, z)])],
+  // уголёк: парящий огонёк с искрами
+  [[0.6, 0.6, 0.6, 0x3a2a26, 0, 1.15, 0], [0.4, 0.25, 0.4, 0xff7a1a, 0, 1.57, 0], [0.2, 0.25, 0.2, 0xffd23a, 0, 1.82, 0], ...pair(0.12, 0.12, 0.02, 0xffd23a, 0.14, 1.2, -0.31), [0.3, 0.06, 0.02, 0xff7a1a, 0, 0.98, -0.31], ...pair(0.14, 0.14, 0.14, 0xff9a2a, 0.52, 0.85, 0.1), [0.16, 0.16, 0.16, 0xff5a1a, 0, 0.6, 0.15]],
+  // валун: каменный громила с мхом
+  [[1.1, 0.9, 0.7, 0x7d7f86, 0, 1.15, 0], [0.55, 0.45, 0.5, 0x90929a, 0, 1.82, -0.1], ...pair(0.34, 1.1, 0.4, 0x6a6c74, 0.75, 0.9, 0), ...pair(0.4, 0.7, 0.45, 0x5c5e66, 0.28, 0.35, 0), ...pair(0.12, 0.08, 0.02, 0x66ffd0, 0.13, 1.86, -0.36), [0.6, 0.1, 0.6, 0x5a8a3a, -0.2, 1.65, 0.05]],
+];
+const ANIMAL_PARTS = [
+  // свинья, корова, овца
+  [[0.6, 0.5, 0.9, 0xf096a0, 0, 0.6, 0], [0.45, 0.45, 0.4, 0xf096a0, 0, 0.8, -0.6], [0.22, 0.16, 0.1, 0xd9707e, 0, 0.74, -0.84], ...legs(0xd9707e, 0.2, 0.3), ...pair(0.07, 0.07, 0.02, 0x111111, 0.13, 0.9, -0.81)],
+  [[0.65, 0.6, 1, 0x6e4a30, 0, 0.75, 0], [0.45, 0.45, 0.4, 0x6e4a30, 0, 1.05, -0.65], [0.3, 0.2, 0.1, 0xe8c0a8, 0, 0.93, -0.89], ...pair(0.08, 0.18, 0.08, 0xe8e0d0, 0.2, 1.35, -0.65), [0.67, 0.3, 0.4, 0xf0ece4, 0, 0.85, 0.1], ...legs(0x4a3020, 0.22, 0.35, 0.45), ...pair(0.07, 0.07, 0.02, 0x111111, 0.13, 1.13, -0.86)],
+  [[0.75, 0.65, 0.95, 0xe6e6e1, 0, 0.72, 0], [0.38, 0.4, 0.35, 0x8a7868, 0, 0.98, -0.6], [0.42, 0.14, 0.3, 0xe6e6e1, 0, 1.22, -0.55], ...legs(0x8a7868, 0.22, 0.3, 0.4), ...pair(0.07, 0.07, 0.02, 0x111111, 0.11, 1.03, -0.78)],
+  // курица
+  [[0.4, 0.38, 0.5, 0xf6f2e8, 0, 0.48, 0], [0.26, 0.32, 0.24, 0xf6f2e8, 0, 0.8, -0.25], [0.16, 0.08, 0.14, 0xf2a018, 0, 0.78, -0.43], [0.06, 0.12, 0.14, 0xd83028, 0, 1.01, -0.25], ...pair(0.06, 0.3, 0.06, 0xf2a018, 0.1, 0.15, 0), ...pair(0.06, 0.24, 0.36, 0xddd6c6, 0.23, 0.5, 0.02), ...pair(0.05, 0.05, 0.02, 0x111111, 0.08, 0.86, -0.38)],
+  // пингвин
+  [[0.5, 0.75, 0.4, 0x1c2230, 0, 0.5, 0], [0.34, 0.6, 0.03, 0xf4f4f0, 0, 0.45, -0.21], [0.38, 0.32, 0.36, 0x1c2230, 0, 1.03, 0], [0.16, 0.08, 0.16, 0xf29a18, 0, 0.98, -0.25], ...pair(0.08, 0.45, 0.22, 0x1c2230, 0.3, 0.55, 0), ...pair(0.18, 0.07, 0.3, 0xf29a18, 0.13, 0.05, -0.08), ...pair(0.08, 0.08, 0.02, 0xffffff, 0.09, 1.09, -0.19)],
+  // олень
+  [[0.55, 0.55, 1, 0xa0683a, 0, 0.98, 0], [0.24, 0.5, 0.26, 0xa0683a, 0, 1.4, -0.48], [0.32, 0.3, 0.45, 0xb57a48, 0, 1.72, -0.62], [0.12, 0.12, 0.08, 0x2a1c14, 0, 1.67, -0.88], ...pair(0.07, 0.45, 0.07, 0xe8d8b0, 0.14, 2.07, -0.55), ...pair(0.28, 0.07, 0.07, 0xe8d8b0, 0.27, 2.12, -0.55), ...legs(0x74492a, 0.2, 0.36, 0.72, 0.13), [0.16, 0.2, 0.12, 0xf0e8d8, 0, 1.1, 0.55], ...pair(0.06, 0.06, 0.02, 0x111111, 0.09, 1.78, -0.86)],
+  // заяц
+  [[0.34, 0.32, 0.46, 0xd8d2c8, 0, 0.3, 0], [0.28, 0.26, 0.26, 0xe4ded4, 0, 0.55, -0.26], ...pair(0.08, 0.34, 0.06, 0xe4ded4, 0.08, 0.84, -0.22), ...pair(0.04, 0.24, 0.02, 0xf0a8b0, 0.08, 0.84, -0.26), [0.16, 0.16, 0.12, 0xffffff, 0, 0.38, 0.28], ...legs(0xc4bcb0, 0.11, 0.15, 0.16, 0.1), ...pair(0.05, 0.05, 0.02, 0x222222, 0.08, 0.59, -0.4)],
+  // лиса
+  [[0.36, 0.34, 0.75, 0xe2722a, 0, 0.5, 0], [0.36, 0.3, 0.3, 0xe2722a, 0, 0.7, -0.48], [0.16, 0.12, 0.18, 0xf4f0e8, 0, 0.63, -0.7], ...pair(0.1, 0.16, 0.08, 0x3a2418, 0.12, 0.93, -0.45), [0.22, 0.22, 0.5, 0xe2722a, 0, 0.56, 0.6], [0.23, 0.23, 0.18, 0xffffff, 0, 0.56, 0.92], ...legs(0x3a2418, 0.12, 0.27, 0.34, 0.1), ...pair(0.06, 0.06, 0.02, 0x111111, 0.09, 0.75, -0.64)],
+];
+MONSTER_PARTS.push(
+  // привидение: белая накидка с рваным краем
+  [[0.6, 0.9, 0.5, 0xd8e4f4, 0, 1.15, 0], [0.48, 0.3, 0.42, 0xe8f0fc, 0, 1.73, 0], ...[-0.22, 0, 0.22].map((x) => [0.14, 0.28, 0.5, 0xd8e4f4, x, 0.56, 0]), ...pair(0.12, 0.18, 0.02, 0x202a50, 0.14, 1.65, -0.22), [0.16, 0.2, 0.02, 0x202a50, 0, 1.38, -0.26]],
+  // колючка: живой кактус с цветком
+  [[0.5, 1.3, 0.5, 0x3f9a4a, 0, 0.9, 0], ...pair(0.3, 0.18, 0.18, 0x3f9a4a, 0.38, 0.9, 0), ...pair(0.18, 0.45, 0.18, 0x3f9a4a, 0.5, 1.12, 0), ...pair(0.2, 0.25, 0.3, 0x2f7a3a, 0.14, 0.12, 0), [0.24, 0.14, 0.24, 0xf06aa8, 0, 1.62, 0], ...pair(0.09, 0.1, 0.02, 0x111111, 0.12, 1.3, -0.26), [0.22, 0.06, 0.02, 0x111111, 0, 1.08, -0.26], ...[0.5, 0.85, 1.45].flatMap((y) => pair(0.05, 0.05, 0.08, 0xf4f0d0, 0.18, y, -0.28))],
+);
+ANIMAL_PARTS.push(
+  // медведь
+  [[0.9, 0.75, 1.25, 0x6b4226, 0, 0.8, 0], [0.55, 0.5, 0.45, 0x6b4226, 0, 1.12, -0.8], [0.28, 0.2, 0.18, 0xc49a6c, 0, 1.02, -1.1], [0.12, 0.08, 0.04, 0x111111, 0, 1.1, -1.2], ...pair(0.16, 0.16, 0.1, 0x4a2c18, 0.2, 1.43, -0.75), ...legs(0x4a2c18, 0.3, 0.42, 0.45, 0.25), ...pair(0.07, 0.07, 0.02, 0x111111, 0.14, 1.22, -1.03)],
+  // черепаха
+  [[0.7, 0.28, 0.8, 0x3d7a34, 0, 0.35, 0], [0.5, 0.16, 0.58, 0x5aa048, 0, 0.56, 0], [0.24, 0.2, 0.28, 0x9ac46a, 0, 0.36, -0.52], ...legs(0x9ac46a, 0.34, 0.3, 0.22, 0.18), ...pair(0.05, 0.05, 0.02, 0x111111, 0.07, 0.42, -0.67)],
+  // белка
+  [[0.22, 0.24, 0.36, 0xc4622a, 0, 0.26, 0], [0.22, 0.2, 0.2, 0xd07034, 0, 0.46, -0.22], ...pair(0.05, 0.12, 0.05, 0x8a3c14, 0.07, 0.62, -0.2), [0.18, 0.5, 0.18, 0xe8863e, 0, 0.55, 0.28], [0.2, 0.18, 0.26, 0xe8863e, 0, 0.84, 0.2], ...legs(0x8a3c14, 0.08, 0.12, 0.14, 0.07), ...pair(0.04, 0.05, 0.02, 0x111111, 0.06, 0.49, -0.33)],
+);
+const partGeo = new THREE.BoxGeometry(1, 1, 1), partMats = new Map();
+function boxModel(parts) {
+  const g = new THREE.Group();
+  for (const [w, h, d, color, x, y, z] of parts) {
+    if (!partMats.has(color)) partMats.set(color, new THREE.MeshLambertMaterial({ color }));
+    const part = new THREE.Mesh(partGeo, partMats.get(color)); part.scale.set(w, h, d); part.position.set(x, y, z); g.add(part);
+  }
+  return g;
+}
 function drawZombies(list) {
   const alive = new Set();
-  for (const [id, x, y, z, ry, size = 1] of list) {
+  for (const [id, x, y, z, ry, size = 1, kind = 0] of list) {
     alive.add(id);
     let g = zombieMeshes.get(id);
-    if (!g) {
-      g = new THREE.Group();
-      for (const [w, h, d, m, px, py, pz] of [[0.5, 0.5, 0.5, 0, 0, 1.75, 0], [0.5, 0.75, 0.25, 1, 0, 1.12, 0], [0.22, 0.22, 0.7, 0, -0.36, 1.35, -0.3], [0.22, 0.22, 0.7, 0, 0.36, 1.35, -0.3], [0.24, 0.75, 0.25, 2, -0.13, 0.37, 0], [0.24, 0.75, 0.25, 2, 0.13, 0.37, 0]]) {
-        const part = new THREE.Mesh(zGeo, zMats[m]); part.scale.set(w, h, d); part.position.set(px, py, pz); g.add(part);
-      }
-      scene.add(g); zombieMeshes.set(id, g);
-    }
-    g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(size); g.visible = currentDim === 'overworld';
+    if (!g) { g = boxModel(MONSTER_PARTS[kind]); scene.add(g); zombieMeshes.set(id, g); }
+    g.position.set(x, y + (kind === 3 || kind === 5 ? Math.sin(Date.now() / 220 + id) * 0.12 : 0), z); g.rotation.y = ry; g.scale.setScalar(size); g.visible = currentDim === 'overworld';
   }
   for (const [id, g] of zombieMeshes) if (!alive.has(id) || currentDim !== 'overworld') { scene.remove(g); zombieMeshes.delete(id); }
+}
+// Звёздный дракон: бирюзовое тело, золотые крылья и гребень
+let dragonMesh = null, dragonState = null;
+function drawDragon(d) {
+  dragonState = d;
+  if (!d) { if (dragonMesh) scene.remove(dragonMesh); dragonMesh = null; const bar = $('dragonBar'); if (bar) bar.remove(); return; }
+  if (!dragonMesh) {
+    const body = 0x1f8f9a, deep = 0x146570, gold = 0xf2c14e;
+    dragonMesh = boxModel([[1.6, 1.3, 3, body, 0, 0, 0], [1.2, 0.5, 2.6, gold, 0, -0.75, 0], [0.7, 0.7, 1.2, body, 0, 0.5, -1.9], [1.1, 0.9, 1.1, body, 0, 0.95, -2.8], [0.8, 0.45, 0.7, deep, 0, 0.75, -3.6],
+      ...pair(0.18, 0.7, 0.18, gold, 0.35, 1.7, -2.5), ...pair(0.22, 0.22, 0.06, 0xffffff, 0.33, 1.15, -3.38), ...pair(0.1, 0.12, 0.04, 0x14306a, 0.33, 1.15, -3.43),
+      [0.8, 0.7, 1.2, body, 0, 0, 2], [0.5, 0.45, 1.2, deep, 0, 0.05, 3.1], [0.25, 0.9, 0.5, gold, 0, 0.1, 3.9], ...[-1, 0, 1, 2].map((z) => [0.18, 0.4, 0.4, gold, 0, 0.85, z]), ...legs(deep, 0.65, 0.9, 0.6, 0.4).map(([w, h, dd, c, x, y, z]) => [w, h, dd, c, x, y - 1.2, z])]);
+    dragonMesh.userData.wings = [-1, 1].map((side) => {
+      const wing = new THREE.Group(); wing.position.set(side * 0.8, 0.4, -0.2);
+      wing.add(boxModel([[2.6, 0.18, 0.3, deep, side * 1.3, 0, -0.9], [2.4, 0.08, 1.7, gold, side * 1.2, -0.02, 0.1], [1.8, 0.08, 1.2, 0xffdf8a, side * 3.3, -0.02, -0.25], [1.8, 0.14, 0.22, deep, side * 3.3, 0, -0.9]]));
+      dragonMesh.add(wing); return [wing, side];
+    });
+    dragonMesh.position.set(d[0], d[1], d[2]); scene.add(dragonMesh);
+  }
+  let bar = $('dragonBar');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'dragonBar'; bar.style.cssText = 'position:fixed;top:64px;left:50%;transform:translateX(-50%);width:min(50vw,300px);text-align:center;color:#fff;font-size:13px;pointer-events:none;z-index:20;text-shadow:0 1px 3px #000'; document.body.appendChild(bar); }
+  bar.innerHTML = `🐉 Звёздный дракон<div style="height:8px;background:#222;border:1px solid #000"><div style="height:100%;width:${d[4] / d[5] * 100}%;background:#f2c14e"></div></div>`;
+}
+function updateDragon(dt) {
+  if (!dragonMesh) return;
+  if (currentDim !== 'end') return drawDragon(null);
+  const [x, y, z, ry] = dragonState, k = Math.min(1, dt * 6);
+  dragonMesh.position.lerp(new THREE.Vector3(x, y, z), k);
+  dragonMesh.rotation.y += Math.atan2(Math.sin(ry - dragonMesh.rotation.y), Math.cos(ry - dragonMesh.rotation.y)) * k;
+  for (const [wing, side] of dragonMesh.userData.wings) wing.rotation.z = side * Math.sin(performance.now() / 180) * 0.5;
 }
 let coordsEl = null;
 function showCoords() {
@@ -1382,16 +1457,13 @@ function showMobs(m) {
     seen.add(id);
     let o = mobs.get(id);
     if (!o) {
-      const g = new THREE.Group(), color = [0xf096a0, 0x6e4a30, 0xe6e6e1][type];
-      const box = (w, h, d, bx, by, bz, col = color) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: col })); b.position.set(bx, by, bz); g.add(b); };
-      box(0.6, 0.5, 0.9, 0, 0.6, 0); box(0.45, 0.45, 0.4, 0, 0.9, -0.6);
-      for (const lx of [-0.2, 0.2]) { box(0.16, 0.35, 0.16, lx, 0.18, -0.3); box(0.16, 0.35, 0.16, lx, 0.18, 0.3); box(0.07, 0.07, 0.02, lx * 0.6, 0.98, -0.81, 0x111111); }
+      const g = boxModel(ANIMAL_PARTS[type] || ANIMAL_PARTS[0]);
       g.position.set(x, y, z); scene.add(g);
       mobs.set(id, o = { g, to: new THREE.Vector3() });
     }
     o.to.set(x, y, z); o.g.rotation.y = ry;
   }
-  for (const [id, o] of mobs) if (!seen.has(id)) { scene.remove(o.g); o.g.traverse((b) => { b.geometry?.dispose(); b.material?.dispose(); }); mobs.delete(id); }
+  for (const [id, o] of mobs) if (!seen.has(id)) { scene.remove(o.g); mobs.delete(id); }
 }
 
 // рука с блоком
@@ -2433,6 +2505,7 @@ function handle(m, nick) {
       if (!m.rows.length) $('market').lastChild.textContent = 'Нужны книга чар и подходящий предмет в инвентаре'; break;
     case 'skin': skins.set(m.id, m.skin); applySkin(m.id); break;
     case 'zombies': drawZombies(m.list); break;
+    case 'dragon': drawDragon(m.d); break;
     case 'box': storage(m); break;
     case 'screen': drawScreen(m); break;
     case 'pad': gamepad(m); break;
@@ -2656,6 +2729,7 @@ function frame(now) {
   glove.visible = bag?.armor?.[1]?.id === 263;
   glove.position.set(0.42 + bob, -0.31 - Math.abs(bob) - Math.sin(swing * Math.PI) * 0.12, -0.72 - Math.sin(swing * Math.PI) * 0.1);
   updateMeal(dt);
+  updateDragon(dt);
   updateRemotes(dt);
   for (let i = shotEffects.length - 1; i >= 0; i--) {
     const effect = shotEffects[i];
