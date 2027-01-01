@@ -297,6 +297,7 @@ function publicState(rec) {
   ensureInv(rec);
   return {
     food: rec.food,
+    cheat: !!rec.cheat,
     nick: rec.nick, coins: rec.coins, admin: rec.admin, owner: !!rec.owner,
     creative: rec.creative, flight: rec.flight,
     inventory: countsOf(rec.inventory), bag: rec.inventory, cursor: rec.cursor,
@@ -349,8 +350,17 @@ function pushState(key) {
   const rec = players[key];
   broadcast({ t: 'pinfo', id: f ? f[1].id : null, nick: rec.nick, admin: rec.admin, owner: !!rec.owner, creative: rec.creative, dim: rec.dim });
 }
+// в чит-режиме всё, что складывается в стопки, всегда по 999; оружие и инструменты не трогаем
+const canPile = (id) => maxStack(id) > 1 && !AMMO[id] && !ITEMS[id]?.damage;
+function fillCheat(rec) {
+  const inv = ensureInv(rec);
+  let changed = false;
+  for (const s of [...inv.hotbar, ...inv.slots, inv.off]) if (s && canPile(s.id) && s.n !== 999) { s.n = 999; changed = true; }
+  return changed;
+}
 function pushInv(ws, rec) {
   ensureInv(rec);
+  if (rec.cheat) fillCheat(rec);
   send(ws, { t: 'inv', inventory: countsOf(rec.inventory), bag: rec.inventory, cursor: rec.cursor, health: rec.health, sel: rec.sel, workOpen: !!rec.workOpen, armor: armorIds(rec) });
 }
 function pushHealth(c) {
@@ -377,7 +387,7 @@ function wearItem(inv, id, amount = 1) {
 }
 function findClient(c) { return [...clients].find(([, x]) => x === c) || [null, c]; }
 function hurt(c, raw, cause) {
-  if (!c || c.rec.creative) return false;
+  if (!c || c.rec.creative || c.rec.cheat) return false;
   ensureInv(c.rec);
   if (countOf(c.rec.inventory, 229)) raw = Math.ceil(raw * 0.4); // военная броня
   if (fx(c, 'def')) raw = Math.ceil(raw * 0.6);
@@ -445,7 +455,8 @@ function shotBlockDistance(w, origin, direction, maxRange) {
 function attackPlayer(ws, c, w) {
   ensureInv(c.rec);
   const item = c.rec.inventory.hotbar[c.rec.sel | 0];
-  const weapon = item && ITEMS[item.id];
+  let weapon = item && ITEMS[item.id];
+  if (c.rec.cheat && (!weapon?.damage || !weapon.range)) weapon = { damage: 1, range: 5 }; // в чит-режиме бьёт что угодно
   if (!weapon?.damage || !weapon.range) return;
   const now = Date.now();
   if (now - (c.lastAttack || 0) < (item.id === 224 ? 110 : item.id === 225 ? 1500 : 450)) return;
@@ -453,13 +464,14 @@ function attackPlayer(ws, c, w) {
   let ammoText = '';
   if (safeAt(c)) return send(ws, { t: 'chat', sys: true, kind: 'error', text: 'Здесь драться нельзя' });
   const power = enchanted(c, weapon.weapon === 'ranged' ? 241 : 240) ? 1.5 : 1;
-  const boost = power * (1 + 0.3 * fx(c, 'str'));
+  const boost = c.rec.cheat ? 1e6 : power * (1 + 0.3 * fx(c, 'str'));
   if (weapon.weapon === 'ranged') {
     const [ammo, size, reload] = AMMO[item.id] || AMMO[I.PISTOL];
     const mag = c.rec.mag || (c.rec.mag = {});
+    const free = c.rec.creative || c.rec.cheat;
     const fill = () => {
-      const n = c.rec.creative ? size : Math.min(size, countOf(c.rec.inventory, ammo));
-      if (n && !c.rec.creative) { takeFromInv(c.rec.inventory, ammo, n); pushInv(ws, c.rec); }
+      const n = free ? size : Math.min(size, countOf(c.rec.inventory, ammo));
+      if (n && !free) { takeFromInv(c.rec.inventory, ammo, n); pushInv(ws, c.rec); }
       mag[item.id] = n;
     };
     if (!mag[item.id]) fill();
@@ -498,7 +510,7 @@ function attackPlayer(ws, c, w) {
     c.rec.coins += 5; scheduleSave(); pushState(c.key);
   }
   const boom = item.id === 225;
-  if (!boom && !nearest) shootZombie(c, origin, direction, shotDistance, weapon.damage * boost);
+  if ((!boom || c.rec.cheat) && !nearest) shootZombie(c, origin, direction, shotDistance, weapon.damage * boost);
   if (boom) explode(w, c, {
     x: origin.x + direction.x * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
     y: origin.y + direction.y * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
@@ -553,6 +565,7 @@ function tickSurvival(c) {
   const solid = BLOCKS[w.getBlock(bx, by, bz)]?.solid;
   if (c.pos.y < -2) { hurt(c, 40, 'пустота'); return; }
   if (c.fallFrom == null) c.fallFrom = c.pos.y;
+  if (c.noFall) { c.fallFrom = c.pos.y; if (solid) c.noFall = false; return; } // мягкая посадка после чита
   if (solid) {
     const dist = c.fallFrom - c.pos.y;
     c.fallFrom = c.pos.y;
@@ -863,7 +876,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { chips: [304, 1, 25], cola: [301, 1, 30], orange_soda: [302, 1, 30], snow_soda: [303, 1, 30], dumplings: [289, 1, 60], pancakes: [290, 1, 45], olivier: [291, 1, 70], mandarin: [292, 3, 20], gingerbread: [293, 3, 30], borsch: [294, 1, 70], tea: [295, 1, 15], cocoa: [296, 1, 30], compote: [297, 1, 20], lemonade: [298, 1, 25], milk: [299, 1, 20], juice: [300, 1, 25], dinner_table: [61, 1, 80], apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { chips: [304, 1, 25], chips_onion: [305, 1, 25], chips_paprika: [306, 1, 25], chips_cheese: [307, 1, 25], chips_crab: [308, 1, 25], cola: [301, 1, 30], orange_soda: [302, 1, 30], snow_soda: [303, 1, 30], dumplings: [289, 1, 60], pancakes: [290, 1, 45], olivier: [291, 1, 70], mandarin: [292, 3, 20], gingerbread: [293, 3, 30], borsch: [294, 1, 70], tea: [295, 1, 15], cocoa: [296, 1, 30], compote: [297, 1, 20], lemonade: [298, 1, 25], milk: [299, 1, 20], juice: [300, 1, 25], dinner_table: [61, 1, 80], apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1785,8 +1798,15 @@ setInterval(() => {
   hungerTick++;
   for (const c of clients.values()) {
     const rec = c.rec;
-    if (rec.creative || rec.health <= 0) continue;
+    if (rec.health <= 0) continue;
     ensureInv(rec);
+    if (rec.cheat) { // что бы ни потратили, снова 999
+      const full = rec.food === 20 && rec.health === MAX_HEALTH;
+      rec.food = 20; rec.health = MAX_HEALTH;
+      if (fillCheat(rec) || !full) { pushState(c.key); const f = findOnline(c.key); if (f) pushInv(f[0], rec); }
+      continue;
+    }
+    if (rec.creative) continue;
     const food = rec.food, health = rec.health;
     if (hungerTick % 15 === 0) rec.food = Math.max(0, rec.food - 1);
     if (hungerTick % 2 === 0) { // раз в 4 секунды
@@ -1827,6 +1847,7 @@ function spawnBoss() {
 let bossHour = new Date().getHours();
 setInterval(() => { const h = new Date().getHours(); if (h !== bossHour && clients.size) { bossHour = h; spawnBoss(); } }, 15000);
 function hitZombie(c, q, dmg) {
+  dmg = Math.min(dmg, q.hp);
   q.hp -= dmg;
   if (q.boss) q.dmg[c.key] = (q.dmg[c.key] || 0) + dmg;
   if (q.hp > 0) return;
@@ -1901,6 +1922,24 @@ function community(ws, c, cmd, parts, reply) {
   info(`Клан ${now}`, [...clans[now].members.map((k) => [`${clans[now].leader === k ? '👑 ' : ''}${players[k]?.nick || k}`]), ['Пригласить: /clan invite ник'], ['Чат клана: /c сообщение'], ['Выйти из клана', 'Выйти', '/clan leave']]);
 }
 
+function cheat(ws, c, reply) {
+  const rec = c.rec;
+  if (!rec.admin && !rec.owner) return reply('Только для админа. Войдите: /login пароль', 'error');
+  rec.cheat = !rec.cheat;
+  if (rec.cheat) {
+    rec.flightBefore = !!rec.flight; rec.flight = true;
+    rec.health = MAX_HEALTH; rec.food = 20;
+    fillCheat(rec);
+    reply('Чит-режим включён: 999 предметов, бессмертие, без голода, удар насмерть и полёт. Выключить: /cheat');
+  } else {
+    rec.flight = !!rec.flightBefore; delete rec.flightBefore;
+    const inv = ensureInv(rec);
+    for (const s of [...inv.hotbar, ...inv.slots, inv.off]) if (s && s.n > maxStack(s.id)) s.n = maxStack(s.id);
+    c.noFall = true;
+    reply('Чит-режим выключен');
+  }
+  pushState(c.key); pushInv(ws, rec); pushHealth(c); scheduleSave();
+}
 function handleCommand(ws, c, text) {
   const parts = text.slice(1).trim().split(/\s+/);
   const cmd = (parts[0] || '').toLowerCase();
@@ -1911,6 +1950,7 @@ function handleCommand(ws, c, text) {
   switch (cmd) {
     case 'promo': case 'kill': case 'clear': ownerCommand(ws, c, cmd, parts, reply); break;
     case 'reports': showReports(ws, c); break;
+    case 'cheat': cheat(ws, c, reply); break;
     case 'buy': buy(c, String(parts[1] || '').toLowerCase(), reply, ws); break;
     case 'ayk': auction(ws, c, parts, reply); break;
     case 'house': house(ws, c, parts, reply); break;
