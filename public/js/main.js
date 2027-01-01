@@ -988,8 +988,44 @@ function drawZombies(list) {
 }
 // Звёздный дракон: бирюзовое тело, золотые крылья и гребень
 let dragonMesh = null, dragonState = null;
+// кристаллы: золотые звёзды-самоцветы на столбах и лучи лечения к дракону
+const crystals = [];
+function drawCrystals(d) {
+  const mask = d ? d[6] : 0;
+  if (d && !crystals.length) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.2, c = WORLD_SIZE / 2;
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.75), new THREE.MeshBasicMaterial({ color: 0xffd34a })));
+      g.add(new THREE.Mesh(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial({ color: 0x7ff3ff, wireframe: true })));
+      g.position.set(Math.round(c + Math.cos(a) * 22) + 0.5, 48 + (i % 3) * 3 + 1.8, Math.round(c + Math.sin(a) * 22) + 0.5);
+      const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([g.position, g.position]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true, opacity: 0.6 }));
+      beam.frustumCulled = false;
+      scene.add(g, beam); crystals.push({ g, beam });
+    }
+  }
+  crystals.forEach((k, i) => {
+    k.g.visible = !!(mask & (1 << i));
+    k.beam.visible = k.g.visible && d[4] < d[5]; // луч виден, пока дракон лечится
+    if (k.beam.visible) k.beam.geometry.setFromPoints([k.g.position, new THREE.Vector3(d[0], d[1], d[2])]);
+  });
+}
+// клик или тап по кристаллу
+function hitCrystal() {
+  const dir = new THREE.Vector3(0, 0, -1).applyEuler(camera.rotation);
+  const eye = new THREE.Vector3(P.pos.x, P.pos.y + 1.6, P.pos.z);
+  const i = crystals.findIndex((k) => {
+    if (!k.g.visible) return false;
+    const to = k.g.position.clone().sub(eye), u = to.dot(dir);
+    return u > 0 && u < 7 && to.addScaledVector(dir, -u).length() < 1.2;
+  });
+  if (i < 0) return false;
+  send({ t: 'crystal', i }); swing = 1;
+  return true;
+}
 function drawDragon(d) {
   dragonState = d;
+  drawCrystals(d);
   if (!d) { if (dragonMesh) scene.remove(dragonMesh); dragonMesh = null; const bar = $('dragonBar'); if (bar) bar.remove(); return; }
   if (!dragonMesh) {
     const body = 0x1f8f9a, deep = 0x146570, gold = 0xf2c14e;
@@ -1013,6 +1049,7 @@ function updateDragon(dt) {
   const [x, y, z, ry] = dragonState, k = Math.min(1, dt * 6);
   dragonMesh.position.lerp(new THREE.Vector3(x, y, z), k);
   dragonMesh.rotation.y += Math.atan2(Math.sin(ry - dragonMesh.rotation.y), Math.cos(ry - dragonMesh.rotation.y)) * k;
+  for (const k of crystals) k.g.rotation.y += dt * 1.5;
   for (const [wing, side] of dragonMesh.userData.wings) wing.rotation.z = side * Math.sin(performance.now() / 180) * 0.5;
 }
 let coordsEl = null;
@@ -1632,6 +1669,8 @@ function interact(dt) {
   actCooldown -= dt; placeCooldown -= dt;
   const L = mouseL || touchState.break, R = mouseR || touchState.place;
   if (L && me?.cheat && !ITEMS[heldId()]?.damage && (attackCooldown -= dt) <= 0) { send({ t: 'attack' }); attackCooldown = 0.45; }
+  const onCrystal = L && !ITEMS[heldId()]?.damage && hitCrystal();
+  if (onCrystal) { breakProg = 0; breakTarget = ''; crackMesh.visible = false; }
   if (L && ITEMS[heldId()]?.damage) {
     breakProg = 0; breakTarget = ''; crackMesh.visible = false;
     attackCooldown -= dt;
@@ -2377,6 +2416,7 @@ if (isTouch) {
   }, { passive: false });
   const tap = (l) => {
     if (uiOpen || ride) return;
+    if (!ITEMS[heldId()]?.damage && hitCrystal()) return;
     if (ITEMS[heldId()]?.damage) { send({ t: 'attack' }); swing = 1; return; }
     finger = { id: l.id, x: l.x, y: l.y };
     const t = raycast(creative() ? 6 : 5);
