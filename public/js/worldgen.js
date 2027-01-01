@@ -76,6 +76,7 @@ B.BED_FOOT = 48; B.BED_HEAD = 52;
 for (let part = 0; part < 2; part++) for (let dir = 0; dir < 4; dir++) {
   BLOCKS[48 + part * 4 + dir] = { name: 'Кровать', solid: true, transparent: true, tex: [57, 9, 57], hardness: 0.5, tool: 'axe', drop: B.BED, height: 0.56, bed: { part, dir } };
 }
+for (const d of BLOCKS) if (d?.name === 'Телевизор' || d?.name === 'Компьютер') d.transparent = true;
 BLOCKS[B.TABLE] = { name: 'Обеденный стол', solid: true, transparent: true, height: 0.8, tex: [BLOCKS[B.PLANKS].tex[0], BLOCKS[B.PLANKS].tex[0], BLOCKS[B.PLANKS].tex[0]], hardness: 1, tool: 'axe' };
 Object.assign(BLOCKS[B.BED], { transparent: true, height: 0.56, tex: [57, 9, 57] });
 export const isBed = (id) => id === B.BED || !!BLOCKS[id]?.bed;

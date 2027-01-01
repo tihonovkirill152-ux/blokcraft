@@ -240,6 +240,33 @@ function tileUV(tile, u, v) {
 }
 
 // коробка внутри блока (координаты 0..1)
+// телевизор и компьютер: тонкий экран на подставке, повёрнутый от стены
+function addDevice(T, x, y, z, id) {
+  const [, dark, screen] = [0, BLOCKS[id].tex[0], BLOCKS[id].tex[2]];
+  const wall = (dx, dz) => isOpaque(getBlock(x + dx, y, z + dz));
+  // куда смотрит экран: 0 — на +z, 1 — на -z, 2 — на +x, 3 — на -x
+  const side = wall(0, -1) ? 0 : wall(0, 1) ? 1 : wall(-1, 0) ? 2 : wall(1, 0) ? 3 : 0;
+  const box = ([ax, ay, az], [bx, by, bz], tile) => { // координаты заданы для экрана, смотрящего на +z
+    const turn = (u, w) => [[u, w], [1 - u, 1 - w], [w, 1 - u], [1 - w, u]][side];
+    const p = turn(ax, az), q = turn(bx, bz);
+    addBox(T, x, y, z, [Math.min(p[0], q[0]), ay, Math.min(p[1], q[1])], [Math.max(p[0], q[0]), by, Math.max(p[1], q[1])], tile);
+  };
+  if (BLOCKS[id].name === 'Телевизор') {
+    box([0.28, 0, 0.3], [0.72, 0.06, 0.65], dark);
+    box([0.44, 0.06, 0.42], [0.56, 0.22, 0.52], dark);
+    box([0, 0.2, 0.4], [1, 0.9, 0.52], dark);
+    box([0.04, 0.24, 0.52], [0.96, 0.86, 0.535], screen);
+  } else {
+    box([0.34, 0, 0.16], [0.66, 0.05, 0.4], dark);
+    box([0.46, 0.05, 0.24], [0.54, 0.3, 0.32], dark);
+    box([0.1, 0.26, 0.28], [0.9, 0.84, 0.36], dark);
+    box([0.14, 0.3, 0.36], [0.86, 0.8, 0.375], screen);
+    box([0.12, 0, 0.62], [0.7, 0.07, 0.94], dark); // клавиатура
+    const key = BLOCKS[60].tex[0]; // светлые клавиши
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) box([0.15 + i * 0.09, 0.07, 0.66 + j * 0.09], [0.21 + i * 0.09, 0.09, 0.72 + j * 0.09], key);
+    box([0.76, 0, 0.7], [0.88, 0.08, 0.88], dark); // мышь
+  }
+}
 function addBox(T, x, y, z, a, b, tile) {
   for (const f of FACES) {
     const base = T.pos.length / 3;
@@ -280,6 +307,7 @@ function buildChunk(cx, cz) {
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
     if (isBed(id)) { addBed(S, x, y, z, id); continue; }
+    if (BLOCKS[id].name === 'Телевизор' || BLOCKS[id].name === 'Компьютер') { addDevice(S, x, y, z, id); continue; }
     if (id === B.TABLE) { // столешница на четырёх ножках
       const tile = BLOCKS[id].tex[0];
       addBox(S, x, y, z, [0, 0.66, 0], [1, 0.8, 1], tile);
