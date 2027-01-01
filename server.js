@@ -510,6 +510,7 @@ function attackPlayer(ws, c, w) {
     c.rec.coins += 5; scheduleSave(); pushState(c.key);
   }
   const boom = item.id === 225;
+  if (!nearest) shootDragon(c, origin, direction, shotDistance, weapon.damage * boost * (boom ? 3 : 1));
   if ((!boom || c.rec.cheat) && !nearest) shootZombie(c, origin, direction, shotDistance, weapon.damage * boost);
   if (boom) explode(w, c, {
     x: origin.x + direction.x * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
@@ -859,6 +860,24 @@ setInterval(() => {
   for (const dim of dims) broadcast({ t: 'mobs', dim, list: animals.filter((a) => a.dim === dim).map((a) => [a.id, a.type, a.x, a.y, a.z, a.ry]) }, null, dim);
 }, 200);
 
+setInterval(() => {
+  const near = [...clients.values()].filter((c) => c.dim === 'overworld');
+  // убираем далёких диких зверей, чтобы рядом с игроками появлялись новые
+  for (let i = animals.length - 1; i >= 0; i--) {
+    const a = animals[i];
+    if (a.wild && !near.some((c) => Math.hypot(c.pos.x - a.x, c.pos.z - a.z) < 60)) animals.splice(i, 1);
+  }
+  if (!near.length || animals.filter((a) => a.wild).length >= 14) return;
+  const w = W('overworld'), c = near[Math.floor(Math.random() * near.length)], angle = Math.random() * 6.28, r = 16 + Math.random() * 30;
+  const x = Math.floor(c.pos.x + Math.cos(angle) * r), z = Math.floor(c.pos.z + Math.sin(angle) * r);
+  if (!worldContains('overworld', x, z)) return;
+  let y = 60;
+  while (y > 1 && free(w, x, y - 1, z)) y--;
+  const ground = w.getBlock(x, y - 1, z);
+  if (inBox(SPAWN, x, y, z) || ![B.GRASS, B.SAND, B.DIRT].includes(ground)) return;
+  animals.push({ id: nextMob++, type: Math.floor(Math.random() * 11), dim: 'overworld', x: x + 0.5, y, z: z + 0.5, ry: 0, hp: 20, walk: 0, wild: true });
+}, 3000);
+
 // взрыв 9×9×9: бедрок и жидкости остаются
 function explode(w, c, p) {
   const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
@@ -1173,6 +1192,16 @@ function abuse(c, parts, reply) {
 
 // зомби выходят ночью в обычном мире
 let zombies = [], zid = 1, ztick = 0;
+// монстры: 0 зомби, 1 сугробник, 2 многоног, 3 уголёк, 4 валун
+const MONSTERS = [
+  { by: 'от зомби', hp: 40, speed: 0.4, dmg: 3, coins: 20 },
+  { by: 'от сугробника', hp: 60, speed: 0.28, dmg: 4, coins: 30 },
+  { by: 'от многонога', hp: 24, speed: 0.65, dmg: 2, coins: 20 },
+  { by: 'от уголька', hp: 30, speed: 0.48, dmg: 3, coins: 25 },
+  { by: 'от валуна', hp: 120, speed: 0.22, dmg: 6, coins: 50 },
+  { by: 'от привидения', hp: 35, speed: 0.34, dmg: 3, coins: 30 },
+  { by: 'от колючки', hp: 45, speed: 0.38, dmg: 4, coins: 30 },
+];
 let dayShift = 0; // сколько секунд «проспали»
 const dayTime = () => (Date.now() / 1000 + dayShift) % 1200;
 const isNight = () => dayTime() > 600;
@@ -1203,7 +1232,7 @@ function tickZombies() {
     const c = near[Math.floor(Math.random() * near.length)], a = Math.random() * 6.28, x = c.pos.x + Math.cos(a) * 18, z = c.pos.z + Math.sin(a) * 18;
     let y = 60;
     while (y > 1 && !BLOCKS[w.getBlock(Math.floor(x), y - 1, Math.floor(z))]?.solid) y--;
-    if (worldContains('overworld', Math.floor(x), Math.floor(z)) && !inBox(SPAWN, Math.floor(x), y, Math.floor(z))) zombies.push({ id: zid++, x, y, z, ry: 0, hp: 40, hit: 0 });
+    if (worldContains('overworld', Math.floor(x), Math.floor(z)) && !inBox(SPAWN, Math.floor(x), y, Math.floor(z))) { const kind = Math.floor(Math.random() * MONSTERS.length); zombies.push({ id: zid++, kind, x, y, z, ry: 0, hp: MONSTERS[kind].hp, hit: 0 }); }
   }
   const solid = (x, y, z) => BLOCKS[w.getBlock(Math.floor(x), Math.floor(y), Math.floor(z))]?.solid;
   for (const q of zombies) {
@@ -1212,17 +1241,18 @@ function tickZombies() {
     if (!best) continue;
     q.ry = Math.atan2(q.x - best.pos.x, q.z - best.pos.z);
     if (dist < 1.3 && Math.abs(best.pos.y - q.y) < 2) {
-      if (Date.now() - q.hit > 1200) { q.hit = Date.now(); hurt(best, q.boss ? 8 : 3, q.boss ? 'от босса' : 'от зомби'); }
+      if (Date.now() - q.hit > 1200) { q.hit = Date.now(); hurt(best, q.boss ? 8 : MONSTERS[q.kind || 0].dmg, q.boss ? 'от босса' : MONSTERS[q.kind || 0].by); }
       continue;
     }
-    const nx = q.x + (best.pos.x - q.x) / dist * 0.4, nz = q.z + (best.pos.z - q.z) / dist * 0.4;
+    const step = q.boss ? 0.4 : MONSTERS[q.kind || 0].speed;
+    const nx = q.x + (best.pos.x - q.x) / dist * step, nz = q.z + (best.pos.z - q.z) / dist * step;
     let ny = Math.floor(q.y);
     if (solid(nx, ny, nz)) ny++;
     if (solid(nx, ny, nz) || solid(nx, ny + 1, nz)) continue;
     while (ny > 1 && !solid(nx, ny - 1, nz)) ny--;
     if (!inBox(SPAWN, Math.floor(nx), ny, Math.floor(nz))) Object.assign(q, { x: nx, y: ny, z: nz });
   }
-  broadcast({ t: 'zombies', list: zombies.map((q) => [q.id, q.x, q.y, q.z, q.ry, q.boss ? 2.5 : 1]) }, null, 'overworld');
+  broadcast({ t: 'zombies', list: zombies.map((q) => [q.id, q.x, q.y, q.z, q.ry, q.boss ? 2.5 : 1, q.kind || 0]) }, null, 'overworld');
 }
 function shootZombie(c, o, d, range, dmg) {
   if (c.dim !== 'overworld') return false;
@@ -1817,6 +1847,64 @@ setInterval(() => {
   }
 }, 2000);
 
+// ----- Звёздный дракон в мире Энд -----
+const DRAGON_HP = 800;
+let dragon = null, dragonBack = 0;
+const dragonHome = { x: Math.floor(WORLD_SIZE / 2) + 0.5, z: Math.floor(WORLD_SIZE / 2) + 0.5 };
+setInterval(() => {
+  const here = [...clients.values()].filter((c) => c.dim === 'end');
+  if (!here.length) return;
+  const now = Date.now();
+  if (!dragon) {
+    if (now < dragonBack) return;
+    dragon = { x: dragonHome.x, y: 60, z: dragonHome.z, ry: 0, hp: DRAGON_HP, a: 0, t: 0, hit: 0, dmg: {} };
+    broadcast({ t: 'chat', sys: true, kind: 'info', text: '🐉 Звёздный дракон проснулся!' }, null, 'end');
+  }
+  const d = dragon;
+  const prey = here.filter((c) => c.rec.health > 0 && !c.rec.creative && !safeAt(c));
+  d.t++;
+  // 8 секунд кружит, потом 5 секунд пикирует на ближайшего игрока
+  let tx, ty, tz, speed = 1.1;
+  const target = d.t % 65 > 40 && prey.sort((p, q) => Math.hypot(p.pos.x - d.x, p.pos.z - d.z) - Math.hypot(q.pos.x - d.x, q.pos.z - d.z))[0];
+  if (target) { tx = target.pos.x; ty = target.pos.y + 0.5; tz = target.pos.z; speed = 1.4; }
+  else { d.a += 0.06; tx = dragonHome.x + Math.cos(d.a) * 22; tz = dragonHome.z + Math.sin(d.a) * 22; ty = 58 + Math.sin(d.a * 2) * 4; }
+  const dx = tx - d.x, dy = ty - d.y, dz = tz - d.z, len = Math.hypot(dx, dy, dz);
+  if (len > 2) { const k = Math.min(speed, len - 2) / len; d.x += dx * k; d.y += dy * k; d.z += dz * k; d.ry = Math.atan2(-dx, -dz); }
+  if (now - d.hit > 1500) {
+    const victim = prey.find((c) => Math.hypot(c.pos.x - d.x, c.pos.y + 1 - d.y, c.pos.z - d.z) < 4);
+    if (victim) { d.hit = now; hurt(victim, 6, 'от Звёздного дракона'); }
+  }
+  broadcast({ t: 'dragon', d: [d.x, d.y, d.z, d.ry, d.hp, DRAGON_HP] }, null, 'end');
+}, 200);
+function hitDragon(c, dmg) {
+  const d = dragon;
+  if (!d || c.dim !== 'end') return;
+  dmg = Math.min(dmg, d.hp);
+  d.hp -= dmg; d.dmg[c.key] = (d.dmg[c.key] || 0) + dmg;
+  if (d.hp > 0) return;
+  dragon = null; dragonBack = Date.now() + 10 * 60 * 1000;
+  broadcast({ t: 'dragon', d: null }, null, 'end');
+  const names = [];
+  for (const [ws, o] of clients) {
+    if (!d.dmg[o.key]) continue;
+    const st = (o.rec.stats ||= {});
+    st.dragons = (st.dragons || 0) + 1;
+    o.rec.coins += 5000; pushState(o.key);
+    names.push(o.rec.nick);
+    if (st.dragons === 1) sysChat(`🏅 ${o.rec.nick} получил(а) достижение «Покоритель Звёздного дракона»!`, 'info');
+  }
+  sysChat(`🐉 Звёздный дракон повержен! Победители: ${names.join(', ')}. Каждому по 5000 монет`, 'info');
+  scheduleSave();
+}
+// луч удара или выстрела задевает дракона
+function shootDragon(c, o, d, range, dmg) {
+  const q = dragon;
+  if (!q || c.dim !== 'end') return;
+  const t = (q.x - o.x) * d.x + (q.y - o.y) * d.y + (q.z - o.z) * d.z;
+  if (t < 0 || t > range + 2 || Math.hypot(o.x + d.x * t - q.x, o.y + d.y * t - q.y, o.z + d.z * t - q.z) > 3) return;
+  hitDragon(c, dmg);
+}
+
 const clansFile = path.join(path.dirname(PLAYERS_FILE), 'clans.json');
 const clans = readJSON(clansFile, {}) || {};
 const saveClans = () => { try { fs.writeFileSync(clansFile, JSON.stringify(clans)); } catch {} };
@@ -1853,7 +1941,7 @@ function hitZombie(c, q, dmg) {
   if (q.hp > 0) return;
   zombies = zombies.filter((z) => z !== q);
   const st = (c.rec.stats ||= {});
-  if (!q.boss) { st.zombies = (st.zombies || 0) + 1; c.rec.coins += 20; quest(c, 'zombie'); pushState(c.key); return; }
+  if (!q.boss) { st.zombies = (st.zombies || 0) + 1; c.rec.coins += MONSTERS[q.kind || 0].coins; quest(c, 'zombie'); pushState(c.key); return; }
   st.bosses = (st.bosses || 0) + 1;
   const best = Object.entries(q.dmg).sort((a, b) => b[1] - a[1])[0]?.[0];
   for (const [ws, o] of clients) {
