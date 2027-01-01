@@ -293,8 +293,10 @@ function armorIds(rec) {
   ensureInv(rec);
   return rec.inventory.armor.map((st) => (st ? st.id : 0));
 }
+const COIN_MAX = 1e11; // 100.000.000.000
 function publicState(rec) {
   ensureInv(rec);
+  rec.coins = Math.min(COIN_MAX, rec.coins || 0);
   return {
     food: rec.food,
     cheat: !!rec.cheat,
@@ -510,7 +512,7 @@ function attackPlayer(ws, c, w) {
     c.rec.coins += 5; scheduleSave(); pushState(c.key);
   }
   const boom = item.id === 225;
-  if (!nearest) shootDragon(c, origin, direction, shotDistance, weapon.damage * boost * (boom ? 3 : 1));
+  if (!nearest) shootDragon(c, origin, direction, shotDistance, weapon.damage * boost * (boom ? 3 : 1) / (weapon.weapon === 'ranged' ? 10 : 1)); // огнестрел слабее в 10 раз
   if ((!boom || c.rec.cheat) && !nearest) shootZombie(c, origin, direction, shotDistance, weapon.damage * boost);
   if (boom) explode(w, c, {
     x: origin.x + direction.x * ((nearest || prey ? nearestDistance : shotDistance) + 0.3),
@@ -702,10 +704,11 @@ function adminAction(actorKey, action, targetName, value) {
   let text;
   switch (action) {
     case 'coins': {
-      const amt = Math.trunc(Number(value));
-      if (!Number.isFinite(amt) || amt === 0 || Math.abs(amt) > 1e9) return { ok: false, error: 'Неверная сумма' };
+      const amt = Math.trunc(Number(String(value).replace(/[.\s_]/g, ''))); // можно писать с точками: 100.000.000
+      if (!Number.isFinite(amt) || amt === 0) return { ok: false, error: 'Неверная сумма' };
+      if (Math.abs(amt) > COIN_MAX) return { ok: false, error: 'Лимит: 100.000.000.000 монет' };
       const before = target.coins;
-      target.coins = Math.max(0, Math.min(1e12, target.coins + amt));
+      target.coins = Math.max(0, Math.min(COIN_MAX, target.coins + amt));
       const diff = target.coins - before;
       text = diff >= 0 ? `${actor.nick} выдал(а) ${diff} монет игроку ${target.nick}` : `${actor.nick} забрал(а) ${-diff} монет у игрока ${target.nick}`;
       break;
@@ -1849,7 +1852,21 @@ setInterval(() => {
 
 // ----- Звёздный дракон в мире Энд -----
 const DRAGON_HP = 800;
+const DRAGON_REWARD = 1e8; // 100.000.000 монет каждому победителю
 let dragon = null, dragonBack = 0;
+// кристаллы на вершинах восьми столбов (столбы строятся в worldgen.js)
+const CRYSTALS = [...Array(8)].map((_, i) => {
+  const a = (i / 8) * Math.PI * 2 + 0.2, c = WORLD_SIZE / 2;
+  return { x: Math.round(c + Math.cos(a) * 22) + 0.5, y: 48 + (i % 3) * 3 + 1.8, z: Math.round(c + Math.sin(a) * 22) + 0.5, alive: true };
+});
+const crystalMask = () => CRYSTALS.reduce((m, q, i) => m | (q.alive ? 1 << i : 0), 0);
+function breakCrystal(c, i) {
+  const q = CRYSTALS[i];
+  if (!dragon || !q?.alive) return;
+  q.alive = false;
+  const left = CRYSTALS.filter((k) => k.alive).length;
+  broadcast({ t: 'chat', sys: true, kind: 'info', text: `💎 ${c.rec.nick} разбил(а) кристалл. Осталось: ${left}` }, null, 'end');
+}
 const dragonHome = { x: Math.floor(WORLD_SIZE / 2) + 0.5, z: Math.floor(WORLD_SIZE / 2) + 0.5 };
 setInterval(() => {
   const here = [...clients.values()].filter((c) => c.dim === 'end');
@@ -1857,12 +1874,14 @@ setInterval(() => {
   const now = Date.now();
   if (!dragon) {
     if (now < dragonBack) return;
+    for (const q of CRYSTALS) q.alive = true;
     dragon = { x: dragonHome.x, y: 60, z: dragonHome.z, ry: 0, hp: DRAGON_HP, a: 0, t: 0, hit: 0, dmg: {} };
     broadcast({ t: 'chat', sys: true, kind: 'info', text: '🐉 Звёздный дракон проснулся!' }, null, 'end');
   }
   const d = dragon;
   const prey = here.filter((c) => c.rec.health > 0 && !c.rec.creative && !safeAt(c));
   d.t++;
+  if (d.t % 5 === 0) d.hp = Math.min(DRAGON_HP, d.hp + 2 * CRYSTALS.filter((q) => q.alive).length); // лечение от кристаллов
   // 8 секунд кружит, потом 5 секунд пикирует на ближайшего игрока
   let tx, ty, tz, speed = 1.1;
   const target = d.t % 65 > 40 && prey.sort((p, q) => Math.hypot(p.pos.x - d.x, p.pos.z - d.z) - Math.hypot(q.pos.x - d.x, q.pos.z - d.z))[0];
@@ -1874,7 +1893,7 @@ setInterval(() => {
     const victim = prey.find((c) => Math.hypot(c.pos.x - d.x, c.pos.y + 1 - d.y, c.pos.z - d.z) < 4);
     if (victim) { d.hit = now; hurt(victim, 6, 'от Звёздного дракона'); }
   }
-  broadcast({ t: 'dragon', d: [d.x, d.y, d.z, d.ry, d.hp, DRAGON_HP] }, null, 'end');
+  broadcast({ t: 'dragon', d: [d.x, d.y, d.z, d.ry, Math.ceil(d.hp), DRAGON_HP, crystalMask()] }, null, 'end');
 }, 200);
 function hitDragon(c, dmg) {
   const d = dragon;
@@ -1889,17 +1908,21 @@ function hitDragon(c, dmg) {
     if (!d.dmg[o.key]) continue;
     const st = (o.rec.stats ||= {});
     st.dragons = (st.dragons || 0) + 1;
-    o.rec.coins += 5000; pushState(o.key);
+    o.rec.coins += DRAGON_REWARD; pushState(o.key);
     names.push(o.rec.nick);
     if (st.dragons === 1) sysChat(`🏅 ${o.rec.nick} получил(а) достижение «Покоритель Звёздного дракона»!`, 'info');
   }
-  sysChat(`🐉 Звёздный дракон повержен! Победители: ${names.join(', ')}. Каждому по 5000 монет`, 'info');
+  sysChat(`🐉 Звёздный дракон повержен! Победители: ${names.join(', ')}. Каждому по 100.000.000 монет`, 'info');
   scheduleSave();
 }
 // луч удара или выстрела задевает дракона
 function shootDragon(c, o, d, range, dmg) {
   const q = dragon;
   if (!q || c.dim !== 'end') return;
+  CRYSTALS.forEach((k, i) => { // удар или выстрел разбивает кристалл на пути
+    const u = (k.x - o.x) * d.x + (k.y - o.y) * d.y + (k.z - o.z) * d.z;
+    if (k.alive && u >= 0 && u <= range && Math.hypot(o.x + d.x * u - k.x, o.y + d.y * u - k.y, o.z + d.z * u - k.z) < 1.2) breakCrystal(c, i);
+  });
   const t = (q.x - o.x) * d.x + (q.y - o.y) * d.y + (q.z - o.z) * d.z;
   if (t < 0 || t > range + 2 || Math.hypot(o.x + d.x * t - q.x, o.y + d.y * t - q.y, o.z + d.z * t - q.z) > 3) return;
   hitDragon(c, dmg);
@@ -2184,6 +2207,11 @@ wss.on('connection', (ws) => {
     switch (m.t) {
       case 'report': addReport(ws, c, m); break;
       case 'table': useTable(ws, c, m); break;
+      case 'crystal': { // разбить кликом
+        const q = CRYSTALS[m.i];
+        if (q && c.dim === 'end' && Math.hypot(q.x - c.pos.x, q.y - c.pos.y - 1.6, q.z - c.pos.z) < 8) breakCrystal(c, m.i);
+        break;
+      }
       case 'anim':
         if (Date.now() - (c.lastAnim || 0) > 800) { c.lastAnim = Date.now(); broadcast({ t: 'anim', id: c.id, kind: m.kind === 'drink' ? 'drink' : 'eat' }, ws, c.dim); }
         break;
