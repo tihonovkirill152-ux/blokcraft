@@ -1341,6 +1341,7 @@ function updateNight() {
   skyNow.copy(DAY_SKY).lerp(NIGHT_SKY, k);
   scene.background = skyNow; scene.fog.color.copy(skyNow);
 }
+function slash() { swing = 1; } // взмах при ударе вблизи
 function showShot(m) {
   if (m.melee) { if (m.by === myId) slash(); return; } // ближний бой: взмах, без пули
   const geometry = new THREE.BufferGeometry().setFromPoints([
@@ -1558,6 +1559,7 @@ function interact(dt) {
   else outline.visible = false;
   actCooldown -= dt; placeCooldown -= dt;
   const L = mouseL || touchState.break, R = mouseR || touchState.place;
+  if (L && me?.cheat && !ITEMS[heldId()]?.damage && (attackCooldown -= dt) <= 0) { send({ t: 'attack' }); attackCooldown = 0.45; }
   if (L && ITEMS[heldId()]?.damage) {
     breakProg = 0; breakTarget = ''; crackMesh.visible = false;
     attackCooldown -= dt;
@@ -1926,7 +1928,7 @@ function renderCreative() {
   }
 }
 // к какой группе относится предмет (по названию или слоту брони)
-const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары', 'конструктора', 'газировка'];
+const GROUP_WORDS = ['меч', 'кирка', 'топор', 'лопата', 'мотыга', 'лук', 'дверь', 'стекло', 'шерсть', 'доски', 'зелье', 'яйцо', 'чары', 'конструктора', 'газировка', 'чипсы'];
 const openGroups = new Set();
 function groupKey(id) {
   if (ITEMS[id]?.armorSlot != null) return 'armor' + ITEMS[id].armorSlot;
@@ -2307,6 +2309,7 @@ if (isTouch) {
     finger = { id: l.id, x: l.x, y: l.y };
     const t = raycast(creative() ? 6 : 5);
     finger = null;
+    if (me?.cheat) { send({ t: 'attack' }); swing = 1; }
     if (t) doPlace(t);
     else if (heldId()) doPlace({ x: Math.floor(P.pos.x), y: Math.floor(P.pos.y), z: Math.floor(P.pos.z), n: [0, 0, 0], id: B.AIR }); // еда, телефон и т.п.
   };
