@@ -293,10 +293,9 @@ function armorIds(rec) {
   ensureInv(rec);
   return rec.inventory.armor.map((st) => (st ? st.id : 0));
 }
-const COIN_MAX = 1e11; // 100.000.000.000
+const COIN_MAX = 1e11; // лимит одной выдачи: 100.000.000.000
 function publicState(rec) {
   ensureInv(rec);
-  rec.coins = Math.min(COIN_MAX, rec.coins || 0);
   return {
     food: rec.food,
     cheat: !!rec.cheat,
@@ -708,7 +707,7 @@ function adminAction(actorKey, action, targetName, value) {
       if (!Number.isFinite(amt) || amt === 0) return { ok: false, error: 'Неверная сумма' };
       if (Math.abs(amt) > COIN_MAX) return { ok: false, error: 'Лимит: 100.000.000.000 монет' };
       const before = target.coins;
-      target.coins = Math.max(0, Math.min(COIN_MAX, target.coins + amt));
+      target.coins = Math.max(0, target.coins + amt); // на счёте лимита нет
       const diff = target.coins - before;
       text = diff >= 0 ? `${actor.nick} выдал(а) ${diff} монет игроку ${target.nick}` : `${actor.nick} забрал(а) ${-diff} монет у игрока ${target.nick}`;
       break;
