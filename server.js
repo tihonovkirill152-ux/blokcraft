@@ -902,7 +902,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { system_unit: [B.SYSTEM_UNIT, 1, 250], egg_chicken: [309, 1, 20], egg_penguin: [310, 1, 20], egg_deer: [311, 1, 20], egg_hare: [312, 1, 20], egg_fox: [313, 1, 20], egg_bear: [314, 1, 20], egg_turtle: [315, 1, 20], egg_squirrel: [316, 1, 20], chips: [304, 1, 25], chips_onion: [305, 1, 25], chips_paprika: [306, 1, 25], chips_cheese: [307, 1, 25], chips_crab: [308, 1, 25], cola: [301, 1, 30], orange_soda: [302, 1, 30], snow_soda: [303, 1, 30], dumplings: [289, 1, 60], pancakes: [290, 1, 45], olivier: [291, 1, 70], mandarin: [292, 3, 20], gingerbread: [293, 3, 30], borsch: [294, 1, 70], tea: [295, 1, 15], cocoa: [296, 1, 30], compote: [297, 1, 20], lemonade: [298, 1, 25], milk: [299, 1, 20], juice: [300, 1, 25], dinner_table: [61, 1, 80], apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { lock: [317, 1, 50], doorkey: [284, 1, 20], door: [B.DOOR, 1, 40], system_unit: [B.SYSTEM_UNIT, 1, 250], egg_chicken: [309, 1, 20], egg_penguin: [310, 1, 20], egg_deer: [311, 1, 20], egg_hare: [312, 1, 20], egg_fox: [313, 1, 20], egg_bear: [314, 1, 20], egg_turtle: [315, 1, 20], egg_squirrel: [316, 1, 20], chips: [304, 1, 25], chips_onion: [305, 1, 25], chips_paprika: [306, 1, 25], chips_cheese: [307, 1, 25], chips_crab: [308, 1, 25], cola: [301, 1, 30], orange_soda: [302, 1, 30], snow_soda: [303, 1, 30], dumplings: [289, 1, 60], pancakes: [290, 1, 45], olivier: [291, 1, 70], mandarin: [292, 3, 20], gingerbread: [293, 3, 30], borsch: [294, 1, 70], tea: [295, 1, 15], cocoa: [296, 1, 30], compote: [297, 1, 20], lemonade: [298, 1, 25], milk: [299, 1, 20], juice: [300, 1, 25], dinner_table: [61, 1, 80], apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -1468,9 +1468,20 @@ function door(ws, c, parts, reply) {
   const isDoor = (yy) => [B.DOOR, B.DOOR_OPEN].includes(w.getBlock(x, yy, z));
   if (!isDoor(y)) return;
   const base = isDoor(y - 1) ? y - 1 : y, key = `${c.dim},${x},${base},${z}`;
-  if (item?.id !== 284) return reply('Нужен ключ от этой двери', 'error');
-  if (!world2.doors[key]) { item.lock ||= newId(); world2.doors[key] = item.lock; saveLocks(); pushInv(ws, c.rec); reply(`Замок привязан к ключу ID ${item.lock}`); }
-  if (item.lock !== world2.doors[key]) return reply('Ключ не подходит', 'error');
+  if (item?.id === 317) { // поставить замок: нужен ключ в инвентаре, замок привязывается к нему
+    if (world2.doors[key]) return reply('На этой двери уже есть замок', 'error');
+    if (protectedFrom(c.key, c.dim, x, y, z)) return reply('Это чужая территория, дом или спавн', 'error');
+    const k = [...inv.hotbar, ...inv.slots].find((s) => s?.id === 284);
+    if (!k) return reply('Сначала сделайте ключ от двери', 'error');
+    k.lock ||= newId(); world2.doors[key] = k.lock; saveLocks();
+    if (!c.rec.creative) takeFromInv(inv, 317, 1);
+    pushInv(ws, c.rec); scheduleSave();
+    return reply(`Замок поставлен, ключ ID ${k.lock}`);
+  }
+  if (world2.doors[key]) { // без замка дверь открывает кто угодно
+    if (item?.id !== 284) return reply('Дверь заперта: нужен ключ', 'error');
+    if (item.lock !== world2.doors[key]) return reply('Ключ не подходит', 'error');
+  }
   const next = w.getBlock(x, base, z) === B.DOOR ? B.DOOR_OPEN : B.DOOR;
   put(base, next); put(base + 1, next);
 }
