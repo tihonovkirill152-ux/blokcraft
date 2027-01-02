@@ -183,16 +183,39 @@ T[58] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 ? rgb(200,
   }, 170 + i);
 });
 
+export const HD = 2; // во сколько раз атлас детальнее исходного рисунка
+const FLAT = new Set([34, 35, 44, 46, 51, 59, 60, 61, 62, 63]); // экраны и гладкий пластик — без зерна
+function enhance(px, i) {
+  const S = TILE * HD, out = new Array(S * S), r = rng(900 + i);
+  const at = (x, y) => px[((y + TILE) % TILE) * TILE + ((x + TILE) % TILE)];
+  const same = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) + Math.abs(a[3] - b[3]) < 24;
+  const lum = (p) => p[0] * 0.3 + p[1] * 0.6 + p[2] * 0.1;
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    const p = at(x, y), u = at(x, y - 1), d = at(x, y + 1), l = at(x - 1, y), rt = at(x + 1, y);
+    // Scale2x: ступеньки превращаются в диагонали
+    const q = [!same(l, rt) && !same(u, d) && same(l, u) ? l : p, !same(l, rt) && !same(u, d) && same(u, rt) ? rt : p,
+      !same(l, rt) && !same(u, d) && same(l, d) ? l : p, !same(l, rt) && !same(u, d) && same(d, rt) ? rt : p];
+    const relief = FLAT.has(i) ? 0 : Math.max(-22, Math.min(22, (lum(p) - (lum(u) + lum(l)) / 2) * 0.35));
+    q.forEach((c, k) => {
+      const grain = FLAT.has(i) ? 0 : (r() - 0.5) * 11;
+      const light = relief * (k === 0 ? 1 : k === 3 ? -0.6 : 0.2) + grain;
+      out[(y * 2 + (k >> 1)) * S + x * 2 + (k & 1)] = [clamp(c[0] + light), clamp(c[1] + light), clamp(c[2] + light), c[3]];
+    });
+  }
+  return out;
+}
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
-  c.width = TILE * COLS; c.height = TILE * ROWS;
+  const S = TILE * HD;
+  c.width = S * COLS; c.height = S * ROWS;
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(c.width, c.height);
   T.forEach((px, i) => {
     if (!px) return;
-    const ox = (i % COLS) * TILE, oy = Math.floor(i / COLS) * TILE;
-    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-      const p = px[y * TILE + x], o = ((oy + y) * c.width + ox + x) * 4;
+    const ox = (i % COLS) * S, oy = Math.floor(i / COLS) * S, big = enhance(px, i);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const p = big[y * S + x], o = ((oy + y) * c.width + ox + x) * 4;
       img.data[o] = p[0]; img.data[o + 1] = p[1]; img.data[o + 2] = p[2]; img.data[o + 3] = p[3];
     }
   });
@@ -206,7 +229,7 @@ export function blockIcon(atlas, def) {
   const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
   const draw = (tile, m, shade) => {
     ctx.setTransform(...m);
-    ctx.drawImage(atlas, (tile % COLS) * TILE, Math.floor(tile / COLS) * TILE, TILE, TILE, 0, 0, TILE, TILE);
+    ctx.drawImage(atlas, (tile % COLS) * TILE * HD, Math.floor(tile / COLS) * TILE * HD, TILE * HD, TILE * HD, 0, 0, TILE, TILE);
     if (shade) { ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = `rgba(0,0,0,${shade})`; ctx.fillRect(0, 0, TILE, TILE); ctx.globalCompositeOperation = 'source-over'; }
   };
   const [top, , side] = def.tex;
@@ -260,12 +283,52 @@ function headW(ctx, c) { // меч — клинок от рукояти ввер
   for (const [x, y] of [[5, 10], [6, 10], [7, 10], [5, 11], [4, 11], [8, 11]]) px(ctx, x, y, MAT.stick);
 }
 
+// инструменты 24×24: рукоять с обмоткой и головка с тенью и бликом
+function hdTool(kind, tier) {
+  const N = 24, src = document.createElement('canvas'); src.width = src.height = N;
+  const ctx = src.getContext('2d'), m = MAT[tier] || MAT.wood;
+  const tone = (c, k) => c.map((v) => clamp(v + k));
+  const seg = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))); return [Math.hypot(x - ax - dx * t, y - ay - dy * t), t]; };
+  const grid = new Array(N * N).fill(null);
+  const line = (ax, ay, bx, by, w, color) => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const [d, t] = seg(x, y, ax, ay, bx, by), wd = typeof w === 'function' ? w(t) : w; if (d <= wd) { const side = (x - ax) * (by - ay) - (y - ay) * (bx - ax); grid[y * N + x] = color(t, side, d / wd); } } };
+  const wood = (t, side) => tone(MAT.stick, side > 0 ? 38 : side < 0 ? -8 : 16);
+  const metal = (t, side, k) => tone(m, k < 0.35 ? 8 : side > 0 ? 45 : -45);
+  const wrap = (t) => (Math.floor(t * 6) % 2 ? [120, 45, 40] : [170, 70, 55]);
+  if (kind === 'sword') {
+    line(8, 15, 20, 3, (t) => (t > 0.8 ? 2.1 * (1 - t) * 5 : 2.1), metal); // клинок с остриём
+    line(5, 12, 11, 18, 1.3, () => [225, 180, 60]);                           // гарда
+    line(3, 20, 7, 16, 1.2, wrap);
+    line(2.5, 20.5, 2.5, 20.5001, 1.7, () => [225, 180, 60]);
+  } else {
+    line(3, 20, 15, 8, 1.2, wood);
+    line(3, 20, 7, 16, 1.25, wrap);
+    if (kind === 'pickaxe') { // дуга из трёх отрезков с острыми концами
+      line(6, 5, 12, 3, (t) => 0.4 + 1.4 * t, metal); line(12, 3, 18, 6, 1.8, metal); line(18, 6, 21, 12, (t) => 1.8 - 1.4 * t, metal);
+      line(16, 7, 16, 7.001, 1.5, () => tone(m, -70));
+    } else if (kind === 'axe') {
+      line(15, 7, 11, 4, (t) => 2 + 1.6 * t, metal); line(15, 8, 18, 11, 1.4, metal);
+      line(12.5, 2.5, 9, 7, 0.8, () => tone(m, 70)); // лезвие
+    } else { // лопата
+      line(15, 8, 19, 4, (t) => (t > 0.85 ? 2.4 : 2.9), metal); line(15, 8, 19, 4, 0.5, () => tone(m, -55));
+    }
+  }
+  const on = (x, y) => x >= 0 && x < N && y >= 0 && y < N && grid[y * N + x];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (on(x, y)) px(ctx, x, y, grid[y * N + x]);
+    else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) px(ctx, x, y, [28, 20, 16]);
+  }
+  const c = document.createElement('canvas'); c.width = c.height = 48;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(src, 0, 0, 48, 48);
+  return c;
+}
+
 export function toolIcon(id) {
   const c = document.createElement('canvas'); c.width = 48; c.height = 48;
   const src = document.createElement('canvas'); src.width = src.height = 16;
   const ctx = src.getContext('2d');
   const it = ITEMS[id];
   if (!it) return c;
+  if (['pickaxe', 'axe', 'shovel', 'sword'].includes(it.tool) && !it.armor && !it.weapon?.includes?.('ranged')) return hdTool(it.tool, it.tier);
   const egg = { [I.EGG_PIG]: [240, 150, 160], [I.EGG_COW]: [120, 80, 50], [I.EGG_SHEEP]: [230, 230, 225] }[id];
   if (egg) { for (let y = 2; y < 14; y++) { const w = y < 4 ? 2 : y < 6 ? 3 : y < 12 ? 4 : 3; for (let x = 8 - w; x < 8 + w; x++) px(ctx, x, y, (x * 3 + y * 5) % 11 ? egg : [70, 60, 60]); } }
   else if (id >= 309 && id <= 316) {

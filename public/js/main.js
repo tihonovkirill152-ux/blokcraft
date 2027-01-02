@@ -53,7 +53,9 @@ let adminPlayers = [];
 
 // ======================= Three.js =======================
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1 : 1.5));
+const MAX_RATIO = Math.min(devicePixelRatio, 2);
+let ratio = Math.min(MAX_RATIO, 1.5), fpsFrames = 0, fpsFrom = 0;
+renderer.setPixelRatio(ratio);
 renderer.setSize(innerWidth, innerHeight);
 $('game').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -2719,6 +2721,15 @@ function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(0.25, (now - last) / 1000), dt = Math.min(0.05, rdt); last = now;
   if (!started) return;
+  // чёткость картинки: раз в 3 секунды смотрим на скорость и подстраиваемся
+  if (!fpsFrom || rdt >= 0.25) { fpsFrom = now; fpsFrames = 0; }
+  fpsFrames++;
+  if (now - fpsFrom > 3000) {
+    const fps = (fpsFrames * 1000) / (now - fpsFrom);
+    const next = fps < 28 ? Math.max(Math.min(0.75, MAX_RATIO), ratio - 0.25) : fps > 50 ? Math.min(MAX_RATIO, ratio + 0.25) : ratio;
+    if (next !== ratio) { ratio = next; renderer.setPixelRatio(ratio); }
+    fpsFrom = now; fpsFrames = 0;
+  }
   // построение мешей (несколько за кадр)
   const t0 = performance.now();
   while (buildQueue.length && performance.now() - t0 < 6) {
