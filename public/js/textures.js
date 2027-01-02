@@ -205,6 +205,27 @@ function enhance(px, i) {
   return out;
 }
 
+// булыжник рисуется сразу крупно: круглые камни разных оттенков, свет сверху слева, тёмные швы
+const COBBLE = (() => {
+  const S = TILE * HD, r = rng(210), out = [];
+  // камни по сдвинутой сетке, чтобы были похожего размера, но не в ряд
+  const tones = [[142, 142, 146], [122, 122, 126], [160, 157, 152], [108, 110, 116], [134, 130, 126]];
+  const cells = [];
+  for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) cells.push({ x: (gx + (gy % 2) * 0.5 + 0.25 + r() * 0.5) * S / 3, y: (gy + 0.25 + r() * 0.5) * S / 3, c: tones[(gx + gy * 2) % tones.length] });
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let a = 1e9, b = 1e9, best, bx = 0, by = 0;
+    for (const p of cells) for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      const dx = x - p.x - ox, dy = y - p.y - oy, d = Math.hypot(dx, dy);
+      if (d < a) { b = a; a = d; best = p; bx = dx; by = dy; } else if (d < b) b = d;
+    }
+    const gap = b - a, noise = (r() - 0.5) * 14;
+    if (gap < 1.6) { const v = clamp(58 + noise); out.push([v, v, v + 3, 255]); continue; } // шов
+    const light = -(bx + by) * 3.2 * Math.max(0, 1 - (gap - 1.6) / 7) + (gap < 3 ? -8 : 0) - (bx + by) * 0.6 + noise;
+    out.push([...best.c.map((v) => clamp(v + light)), 255]);
+  }
+  return out;
+})();
+
 export function makeAtlas() {
   const c = document.createElement('canvas');
   const S = TILE * HD;
@@ -213,7 +234,7 @@ export function makeAtlas() {
   const img = ctx.createImageData(c.width, c.height);
   T.forEach((px, i) => {
     if (!px) return;
-    const ox = (i % COLS) * S, oy = Math.floor(i / COLS) * S, big = enhance(px, i);
+    const ox = (i % COLS) * S, oy = Math.floor(i / COLS) * S, big = i === 10 ? COBBLE : enhance(px, i);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const p = big[y * S + x], o = ((oy + y) * c.width + ox + x) * 4;
       img.data[o] = p[0]; img.data[o + 1] = p[1]; img.data[o + 2] = p[2]; img.data[o + 3] = p[3];
