@@ -293,7 +293,6 @@ function armorIds(rec) {
   ensureInv(rec);
   return rec.inventory.armor.map((st) => (st ? st.id : 0));
 }
-const COIN_MAX = 1e11; // лимит одной выдачи: 100.000.000.000
 function publicState(rec) {
   ensureInv(rec);
   return {
@@ -705,7 +704,6 @@ function adminAction(actorKey, action, targetName, value) {
     case 'coins': {
       const amt = Math.trunc(Number(String(value).replace(/[.\s_]/g, ''))); // можно писать с точками: 100.000.000
       if (!Number.isFinite(amt) || amt === 0) return { ok: false, error: 'Неверная сумма' };
-      if (Math.abs(amt) > COIN_MAX) return { ok: false, error: 'Лимит: 100.000.000.000 монет' };
       const before = target.coins;
       target.coins = Math.max(0, target.coins + amt); // на счёте лимита нет
       const diff = target.coins - before;
@@ -728,10 +726,17 @@ function adminAction(actorKey, action, targetName, value) {
       break;
     }
     case 'give': {
-      const id = parseItem(value);
+      const want = value && typeof value === 'object' ? value : { id: value, n: 1 };
+      let id = parseItem(want.id);
+      if (!Number.isInteger(id)) id = SHOP[String(want.id).toLowerCase()]?.[0] ?? NaN; // названия как в /buy
       if (!Number.isInteger(id) || (!ITEMS[id] && !BLOCKS[id]) || id === B.AIR) return { ok: false, error: 'Неизвестный предмет' };
-      addInv(target, id, 1);
-      text = `${actor.nick} выдал(а) «${itemName(id)}» игроку ${target.nick}`;
+      let n = Math.trunc(Number(want.n ?? 1)) || 1;
+      if (want.stacks) n = Math.trunc(Number(want.stacks)) * maxStack(id);
+      n = Math.max(1, Math.min(n, 36 * maxStack(id))); // больше, чем влезает в инвентарь, не бывает
+      ensureInv(target);
+      const given = addToInv(target.inventory, id, n); // сколько поместилось
+      if (given <= 0) return { ok: false, error: 'У игрока нет места в инвентаре' };
+      text = `${actor.nick} выдал(а) «${itemName(id)}»${given > 1 ? ' × ' + given : ''} игроку ${target.nick}`;
       const f = findOnline(tKey);
       if (f) pushInv(f[0], target);
       break;
@@ -2135,7 +2140,14 @@ function handleCommand(ws, c, text) {
     case 'fly': res(adminAction(c.key, 'flight', parts[1], onOff(parts[2]))); break;
     case 'op': res(adminAction(c.key, 'admin', parts[1], true)); break;
     case 'deop': res(adminAction(c.key, 'admin', parts[1], false)); break;
-    case 'give': case 'выдать': res(adminAction(c.key, 'give', parts[1], parts.slice(2).join('_') || parts[2])); break;
+    case 'give': case 'выдать': { // /give ник предмет [количество | стак | 3 стака]
+      const words = parts.slice(2), want = { n: 1 };
+      if (words.length > 1 && /^стак(а|ов)?$|^stacks?$/i.test(words.at(-1))) { words.pop(); want.stacks = words.length > 1 && /^\d+$/.test(words.at(-1)) ? Number(words.pop()) : 1; }
+      else if (words.length > 1 && /^\d+$/.test(words.at(-1))) want.n = Number(words.pop());
+      want.id = words.join('_');
+      res(adminAction(c.key, 'give', parts[1], want));
+      break;
+    }
     case 'heal': case 'хил': {
       const who = parts[1] || c.rec.nick;
       res(adminAction(c.key, 'heal', who, true));
