@@ -1,5 +1,5 @@
 // Предметы, инвентарь, рецепты, броня и правила добычи
-import { B, BLOCKS, PLACEABLE } from './worldgen.js';
+import { B, BLOCKS, PLACEABLE, MECH_ITEMS } from './worldgen.js';
 
 export const I = {
   STICK: 100, FLINT: 101, FLINT_STEEL: 102, COAL: 130, IRON_INGOT: 131, DIAMOND: 132,
@@ -521,6 +521,12 @@ addShaped('planks', 'Доски ×4', [[B.LOG]], { id: B.PLANKS, n: 4 }, false);
 addShaped('sticks', 'Палки ×4', [[B.PLANKS], [B.PLANKS]], { id: I.STICK, n: 4 }, false);
 addShaped('table', 'Верстак', [[B.PLANKS, B.PLANKS], [B.PLANKS, B.PLANKS]], { id: B.CRAFTING_TABLE, n: 1 }, false);
 addShaped('door', 'Дверь', [[B.PLANKS, B.PLANKS], [B.PLANKS, B.PLANKS], [B.PLANKS, B.PLANKS]], { id: B.DOOR, n: 1 }, true);
+addShaped('dust', 'Искровая пыль ×8', [[I.IRON_INGOT, I.COAL]], { id: 63, n: 8 }, false);
+addShaped('spark', 'Искровой блок', [[63, 63], [63, 63]], { id: 65, n: 1 }, false);
+addShaped('button', 'Кнопка', [[B.STONE]], { id: 66, n: 1 }, false);
+addShaped('lever', 'Рычаг', [[I.STICK], [B.COBBLE]], { id: 68, n: 1 }, false);
+addShaped('observer', 'Наблюдатель', [[B.COBBLE, B.COBBLE, B.COBBLE], [63, 63, I.IRON_INGOT], [B.COBBLE, B.COBBLE, B.COBBLE]], { id: 70, n: 1 }, true);
+addShaped('signal', 'Сигнальная лампа', [[null, 63, null], [63, B.GLASS, 63], [null, 63, null]], { id: 78, n: 1 }, true);
 addShaped('lock', 'Замок', [[I.IRON_INGOT, I.IRON_INGOT], [I.IRON_INGOT, I.IRON_INGOT]], { id: 317, n: 1 }, false);
 addShaped('bucket', 'Ведро', [[I.IRON_INGOT, null, I.IRON_INGOT], [null, I.IRON_INGOT, null]], { id: 285, n: 1 }, true);
 addShaped('doorkey', 'Ключ от двери', [[I.IRON_INGOT, I.STICK]], { id: 284, n: 1 }, false);
@@ -644,6 +650,12 @@ export const RECIPES = [
   { id: 'table', name: 'Верстак', in: { [B.PLANKS]: 4 }, out: { [B.CRAFTING_TABLE]: 1 }, table: false },
   { id: 'dinner', name: 'Обеденный стол', in: { [B.PLANKS]: 3, [I.STICK]: 2 }, out: { [B.TABLE]: 1 }, table: false },
   { id: 'door', name: 'Дверь', in: { [B.PLANKS]: 6 }, out: { [B.DOOR]: 1 }, table: true },
+  { id: 'dust', name: 'Искровая пыль ×8', in: { [I.IRON_INGOT]: 1, [I.COAL]: 1 }, out: { 63: 8 }, table: false },
+  { id: 'spark', name: 'Искровой блок', in: { 63: 4 }, out: { 65: 1 }, table: false },
+  { id: 'button', name: 'Кнопка', in: { [B.STONE]: 1 }, out: { 66: 1 }, table: false },
+  { id: 'lever', name: 'Рычаг', in: { [I.STICK]: 1, [B.COBBLE]: 1 }, out: { 68: 1 }, table: false },
+  { id: 'observer', name: 'Наблюдатель', in: { [B.COBBLE]: 6, 63: 2, [I.IRON_INGOT]: 1 }, out: { 70: 1 }, table: true },
+  { id: 'signal', name: 'Сигнальная лампа', in: { 63: 4, [B.GLASS]: 1 }, out: { 78: 1 }, table: true },
   { id: 'lock', name: 'Замок', in: { [I.IRON_INGOT]: 4 }, out: { 317: 1 }, table: false },
   { id: 'bucket', name: 'Ведро', in: { [I.IRON_INGOT]: 3 }, out: { 285: 1 }, table: true },
   { id: 'doorkey', name: 'Ключ от двери', in: { [I.IRON_INGOT]: 1, [I.STICK]: 1 }, out: { 284: 1 }, table: false },
@@ -706,7 +718,8 @@ export function returnCraftItems(inv) {
 }
 
 export const CREATIVE_TABS = [
-  { id: 'blocks', name: 'Блоки', ids: PLACEABLE },
+  { id: 'blocks', name: 'Блоки', ids: PLACEABLE.filter((i) => !MECH_ITEMS.includes(i)) },
+  { id: 'mech', name: 'Механизмы', ids: MECH_ITEMS },
   { id: 'tools', name: 'Инструменты', ids: [...TOOLS, 248, 249, 266, 267, 268, 284] },
   { id: 'armor', name: 'Броня', ids: [...ARMORS, 229, 246, 247] },
   { id: 'food', name: 'Еда', ids: [304, 305, 306, 307, 308, 301, 302, 303, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 231, 232, 250, 251, 252, 253, 254, 255, 256, 257] },

@@ -1,7 +1,7 @@
 // Процедурные пиксельные текстуры (рисуются на canvas, без сторонних ассетов)
 import { WINTER } from './worldgen.js';
 
-export const TILE = 16, COLS = 8, ROWS = 9;
+export const TILE = 16, COLS = 8, ROWS = 11;
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 function rgb(r, g, b, a = 255) { return [r, g, b, a]; }
@@ -244,6 +244,31 @@ const doorTile = (top, seed) => { const r = rng(seed); return Array.from({ lengt
 T[68] = doorTile(true, 230);
 T[69] = doorTile(false, 231);
 
+// механизмы: свои рисунки, «искра» бирюзовая
+{
+  const dust = (c, seed) => paint((x, y, r) => jitter(rgb(...c), r, r() < 0.25 ? 90 : 25), seed);
+  T[70] = dust([34, 98, 108], 240);
+  T[71] = dust([90, 240, 230], 241);
+  T[72] = paint((x, y, r) => { const d = Math.abs(x - 7.5) + Math.abs(y - 7.5); return x === 0 || y === 0 || x === 15 || y === 15 ? rgb(20, 70, 82) : d < 3 ? rgb(225, 255, 250) : d < 6 ? jitter(rgb(70, 220, 215), r, 30) : jitter(rgb(32, 120, 132), r, 24); }, 242);
+  T[73] = paint((x, y, r) => jitter(rgb(150, 150, 156), r, 18), 243);
+  const body = (x, y, r) => (x === 0 || y === 0 || x === 15 || y === 15 ? rgb(52, 54, 66) : jitter(rgb(100, 104, 120), r, 14));
+  T[74] = paint(body, 244);
+  T[75] = paint((x, y, r) => (y === 5 || y === 10) && x > 2 && x < 13 ? rgb(60, 62, 76) : body(x, y, r), 245);
+  const eye = (x, y, r) => { const d = Math.hypot(x - 7.5, y - 7.5); return d < 2 ? rgb(20, 24, 34) : d < 4 ? rgb(90, 240, 230) : d < 5.5 ? rgb(40, 44, 56) : body(x, y, r); };
+  T[76] = paint(eye, 246); // перед: объектив
+  const out = (c) => (x, y, r) => (x > 5 && x < 10 && y > 5 && y < 10 ? rgb(...c) : body(x, y, r));
+  T[77] = paint(out([40, 70, 78]), 247);
+  T[83] = paint(out([120, 255, 240]), 248);
+  const lamp = (frame, glass) => (x, y, r) => (x === 0 || y === 0 || x === 15 || y === 15 || x === 7 || x === 8 || y === 7 || y === 8 ? rgb(...frame) : jitter(rgb(...glass), r, 22));
+  T[78] = paint(lamp([60, 50, 44], [96, 84, 70]), 249);
+  T[79] = paint(lamp([150, 110, 50], [255, 235, 150]), 250);
+  // значки в инвентаре
+  const clear = rgb(0, 0, 0, 0);
+  T[80] = paint((x, y, r) => (Math.hypot(x - 7.5, (y - 9) * 1.6) < 5.5 + r() * 2 ? jitter(rgb(70, 220, 215), r, 70) : clear), 251);
+  T[81] = paint((x, y) => (x > 3 && x < 12 && y > 5 && y < 11 ? (y === 6 ? rgb(200, 200, 208) : y === 10 ? rgb(90, 90, 98) : rgb(150, 150, 158)) : clear), 252);
+  T[82] = paint((x, y) => (y > 10 && y < 15 && x > 3 && x < 12 ? rgb(130, 130, 138) : Math.abs(x - (17 - y) * 0.9 - 1) < 1.2 && y > 2 && y < 11 ? rgb(150, 105, 60) : Math.hypot(x - 13, y - 3) < 2 ? rgb(90, 240, 230) : clear), 253);
+}
+
 // булыжник рисуется сразу крупно: круглые камни разных оттенков, свет сверху слева, тёмные швы
 const COBBLE = (() => {
   const S = TILE * HD, r = rng(210), out = [];
@@ -287,6 +312,11 @@ export function makeAtlas() {
 export function blockIcon(atlas, def) {
   const c = document.createElement('canvas'); c.width = 48; c.height = 48;
   const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+  if (def.flat != null) { // плоский значок
+    const S = TILE * HD;
+    ctx.drawImage(atlas, (def.flat % COLS) * S, Math.floor(def.flat / COLS) * S, S, S, 0, 0, 48, 48);
+    return c;
+  }
   if (def.tex[0] === 68) {
     const S = TILE * HD;
     [68, 69].forEach((t, i) => ctx.drawImage(atlas, (t % COLS) * S, Math.floor(t / COLS) * S, S, S, 12, i * 24, 24, 24));

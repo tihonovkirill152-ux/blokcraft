@@ -52,7 +52,7 @@ let uiOpen = null; // 'chat' | 'inv' | 'admin' | null
 let adminPlayers = [];
 
 // ======================= Three.js =======================
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 const MAX_RATIO = Math.min(devicePixelRatio, 2);
 let ratio = Math.min(MAX_RATIO, 1.5), fpsFrames = 0, fpsFrom = 0;
 renderer.setPixelRatio(ratio);
@@ -69,7 +69,7 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 
 const atlasCanvas = makeAtlas();
 const atlas = new THREE.CanvasTexture(atlasCanvas);
-atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.NearestFilter; atlas.generateMipmaps = false;
+atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.NearestMipmapLinearFilter; atlas.generateMipmaps = true; // вдали без ряби
 atlas.colorSpace = THREE.SRGBColorSpace;
 const matSolid = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, alphaTest: 0.5 });
 const matWater = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
@@ -311,6 +311,36 @@ function addDoor(T, x, y, z, id) {
   if (alongX !== turned) addBox(T, x, y, z, [0, 0, turned ? 0 : 0.42], [1, 1, turned ? 0.16 : 0.58], tile);
   else addBox(T, x, y, z, [turned ? 0 : 0.42, 0, 0], [turned ? 0.16 : 0.58, 1, 1], tile);
 }
+// пыль, кнопки и рычаги — маленькие детали на полу
+function addPart(T, x, y, z, id) {
+  const def = BLOCKS[id], tile = def.tex[0], base = BLOCKS[def.drop] ? def.drop : id;
+  if (base === B.DUST) {
+    const links = (dx, dz) => [-1, 0, 1].some((dy) => { const q = getBlock(x + dx, y + dy, z + dz); return q >= B.DUST && q <= 77; }) || getBlock(x + dx, y, z + dz) === B.SIGNAL || getBlock(x + dx, y, z + dz) === B.SIGNAL_ON;
+    const h = 0.04;
+    addBox(T, x, y, z, [0.34, 0, 0.34], [0.66, h, 0.66], tile);
+    const any = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dz]) => links(dx, dz));
+    for (const [dx, dz] of any) addBox(T, x, y, z, [dx > 0 ? 0.66 : dx < 0 ? 0 : 0.4, 0, dz > 0 ? 0.66 : dz < 0 ? 0 : 0.4], [dx > 0 ? 1 : dx < 0 ? 0.34 : 0.6, h, dz > 0 ? 1 : dz < 0 ? 0.34 : 0.6], tile);
+  } else if (base === B.BUTTON) {
+    addBox(T, x, y, z, [0.25, 0, 0.25], [0.75, 0.06, 0.75], tile);
+    addBox(T, x, y, z, [0.36, 0.06, 0.36], [0.64, id === B.BUTTON_ON ? 0.09 : 0.19, 0.64], id === B.BUTTON_ON ? 71 : 9);
+  } else { // рычаг: основание и ручка ступеньками, наклон показывает положение
+    addBox(T, x, y, z, [0.28, 0, 0.34], [0.72, 0.14, 0.66], tile);
+    const on = id === B.LEVER_ON;
+    for (let i = 0; i < 4; i++) { const u = 0.47 + (on ? 1 : -1) * i * 0.075; addBox(T, x, y, z, [u - 0.035, 0.12 + i * 0.12, 0.45], [u + 0.065, 0.26 + i * 0.12, 0.55], 6); }
+    const k = 0.47 + (on ? 1 : -1) * 0.27;
+    addBox(T, x, y, z, [k - 0.07, 0.56, 0.42], [k + 0.1, 0.7, 0.58], on ? 71 : 70);
+  }
+}
+// наблюдатель: объектив спереди, выход искры сзади
+function addObserver(T, x, y, z, id) {
+  const { dir, on } = BLOCKS[id].observer, [fx, fz] = BED_DIRS[dir];
+  for (const f of FACES) {
+    const [dx, dy, dz] = f.dir, tile = dy ? 74 : dx === fx && dz === fz ? 76 : dx === -fx && dz === -fz ? (on ? 83 : 77) : 75;
+    const base = T.pos.length / 3;
+    for (const [px, py, pz, u, v] of f.c) { T.pos.push(x + px, y + py, z + pz); T.uv.push(...tileUV(tile, u, v)); T.col.push(f.shade, f.shade, f.shade); }
+    T.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+  }
+}
 function addBed(T, x, y, z, id) {
   const bed = BLOCKS[id].bed || { part: 1, dir: 0 };
   const [dx, dz] = BED_DIRS[bed.dir];
@@ -340,6 +370,8 @@ function buildChunk(cx, cz) {
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
     if (isBed(id)) { addBed(S, x, y, z, id); continue; }
+    if (def.observer) { addObserver(S, x, y, z, id); continue; }
+    if (def.flat != null) { addPart(S, x, y, z, id); continue; }
     if (id === B.DOOR || id === B.DOOR_OPEN) { addDoor(S, x, y, z, id); continue; }
     if (BLOCKS[id].name === 'Телевизор' || BLOCKS[id].name === 'Компьютер' || id === B.SYSTEM_UNIT) { addDevice(S, x, y, z, id); continue; }
     if (id === B.TABLE) { // столешница на четырёх ножках
@@ -1666,6 +1698,7 @@ function doPlace(t) {
   if (t.id === B.ENCHANT) { send({ t: 'chat', text: '/ench' }); placeCooldown = 0.6; return; }
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
   if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
+  if (t.id >= B.BUTTON && t.id <= B.LEVER_ON) { send({ t: 'chat', text: `/mech ${t.x} ${t.y} ${t.z}` }); swing = 1; placeCooldown = 0.5; return; }
   if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
   if (t.id === 39) { if (hasUnit(t.x, t.y, t.z)) device('Компьютер'); else toast('Компьютер не включается: поставьте вплотную системный блок', true); placeCooldown = 0.6; return; }
   if (t.id === B.FURNACE) { send({ t: 'chat', text: '/furnace' }); placeCooldown = 0.6; return; }
@@ -1685,7 +1718,11 @@ function doPlace(t) {
   if (x + 1 > p.x - PW && x < p.x + PW && z + 1 > p.z - PW && z < p.z + PW && y + 1 > p.y && y < p.y + PH) return;
   for (const r of remotes.values()) { const q = r.target; if (x + 1 > q.x - PW && x < q.x + PW && z + 1 > q.z - PW && z < q.z + PW && y + 1 > q.y && y < q.y + PH) return; }
   let dir;
-  if (id === B.BED) { // изголовье встаёт дальше от игрока
+  if ([B.DUST, B.BUTTON, B.LEVER].includes(id) && !BLOCKS[getBlock(x, y - 1, z)].solid) { toast('Это ставится только на пол', true); return; }
+  if (id === B.OBSERVER) { // объектив смотрит туда, куда смотрите вы
+    dir = ((Math.round(-P.yaw / (Math.PI / 2)) % 4) + 4) % 4;
+    setBlockLocal(x, y, z, B.OBSERVER + dir);
+  } else if (id === B.BED) { // изголовье встаёт дальше от игрока
     dir = ((Math.round(-P.yaw / (Math.PI / 2)) % 4) + 4) % 4;
     const [dx, dz] = BED_DIRS[dir], head = getBlock(x + dx, y, z + dz);
     if (head !== B.AIR && head !== B.WATER) { toast('Для кровати нужно два свободных блока', true); return; }
