@@ -1468,15 +1468,15 @@ function door(ws, c, parts, reply) {
   const isDoor = (yy) => [B.DOOR, B.DOOR_OPEN].includes(w.getBlock(x, yy, z));
   if (!isDoor(y)) return;
   const base = isDoor(y - 1) ? y - 1 : y, key = `${c.dim},${x},${base},${z}`;
-  if (item?.id === 317) { // поставить замок: нужен ключ в инвентаре, замок привязывается к нему
+  if (item?.id === 317) { // замок вешается кликом; ключ берётся из инвентаря или выдаётся сразу
     if (world2.doors[key]) return reply('На этой двери уже есть замок', 'error');
     if (protectedFrom(c.key, c.dim, x, y, z)) return reply('Это чужая территория, дом или спавн', 'error');
-    const k = [...inv.hotbar, ...inv.slots].find((s) => s?.id === 284);
-    if (!k) return reply('Сначала сделайте ключ от двери', 'error');
-    k.lock ||= newId(); world2.doors[key] = k.lock; saveLocks();
     if (!c.rec.creative) takeFromInv(inv, 317, 1);
-    pushInv(ws, c.rec); scheduleSave();
-    return reply(`Замок поставлен, ключ ID ${k.lock}`);
+    let k = [...inv.hotbar, ...inv.slots].find((q) => q?.id === 284), made = false;
+    if (!k && addToInv(inv, 284, 1)) { k = [...inv.hotbar, ...inv.slots].find((q) => q?.id === 284); made = true; }
+    if (!k) { if (!c.rec.creative) addToInv(inv, 317, 1); pushInv(ws, c.rec); return reply('Освободите место для ключа', 'error'); }
+    k.lock ||= newId(); world2.doors[key] = k.lock; saveLocks(); pushInv(ws, c.rec); scheduleSave();
+    return reply(made ? `Замок повешен. Вам выдан ключ ID ${k.lock}` : `Замок повешен, ключ ID ${k.lock}`);
   }
   if (world2.doors[key]) { // без замка дверь открывает кто угодно
     if (item?.id !== 284) return reply('Дверь заперта: нужен ключ', 'error');
