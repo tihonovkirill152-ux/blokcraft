@@ -223,6 +223,27 @@ T[66] = paint((x, y) => x === 0 || x === 15 || y === 0 || y === 15 ? rgb(24, 24,
 // помехи на экране телевизора
 { const r = rng(223); T[67] = Array.from({ length: 32 * 32 }, () => jitter(rgb(112, 114, 135), r, 80)); } // сразу мелкая рябь
 
+// дверь «Мир Кирилла»: тёмная вишня, круглое окно-иллюминатор, кованые петли и латунное кольцо
+const doorTile = (top, seed) => { const r = rng(seed); return Array.from({ length: 32 * 32 }, (_, i) => {
+  const x = i % 32, y = Math.floor(i / 32), iron = [48, 46, 54], brass = [232, 188, 80];
+  const solid = (c, k = 8) => jitter(rgb(...c), r, k);
+  const strapY = top ? 25 : 6;
+  if (y >= strapY && y < strapY + 3 && x < 20 - (y === strapY + 1 ? 0 : 2)) return solid((x === 3 || x === 15) && y === strapY + 1 ? [150, 150, 165] : iron); // петля
+  if (top) {
+    const d = Math.hypot(x - 15.5, y - 13);
+    if (d < 7) return Math.abs(x - 15.5) < 1 || Math.abs(y - 13) < 1 ? solid(iron) : rgb(0, 0, 0, 0); // окно
+    if (d < 9.5) return solid(y < 13 ? [205, 165, 70] : [160, 120, 45]);
+  } else {
+    const d = Math.hypot(x - 25, y - 4);
+    if (d > 1.6 && d < 3.4) return solid(brass); // кольцо-ручка
+  }
+  if (x < 2 || x > 29 || (top ? y < 2 : y > 29)) return solid([74, 32, 30]); // рама
+  const board = Math.floor((x - 2) / 7), seam = (x - 2) % 7 === 0;
+  return solid(seam ? [86, 36, 32] : [[142, 66, 50], [128, 56, 44], [150, 74, 54], [134, 62, 48]][board % 4], seam ? 6 : 16);
+}); };
+T[68] = doorTile(true, 230);
+T[69] = doorTile(false, 231);
+
 // булыжник рисуется сразу крупно: круглые камни разных оттенков, свет сверху слева, тёмные швы
 const COBBLE = (() => {
   const S = TILE * HD, r = rng(210), out = [];
@@ -266,6 +287,11 @@ export function makeAtlas() {
 export function blockIcon(atlas, def) {
   const c = document.createElement('canvas'); c.width = 48; c.height = 48;
   const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+  if (def.tex[0] === 68) {
+    const S = TILE * HD;
+    [68, 69].forEach((t, i) => ctx.drawImage(atlas, (t % COLS) * S, Math.floor(t / COLS) * S, S, S, 12, i * 24, 24, 24));
+    return c;
+  }
   const draw = (tile, m, shade) => {
     ctx.setTransform(...m);
     ctx.drawImage(atlas, (tile % COLS) * TILE * HD, Math.floor(tile / COLS) * TILE * HD, TILE * HD, TILE * HD, 0, 0, TILE, TILE);
@@ -464,6 +490,11 @@ export function toolIcon(id) {
   else if (id >= 270 && id <= 282) { const col = id < 275 ? [220, 50, 50] : id < 278 ? [200, 200, 230] : id < 281 ? [80, 200, 255] : id === 281 ? [255, 110, 180] : [240, 190, 50];
     for (let y = 6; y < 15; y++) for (let x = 4; x < 12; x++) if (!((y === 6 || y === 14) && (x === 4 || x === 11))) px(ctx, x, y, y > 8 ? col : [215, 235, 245]);
     for (let y = 3; y < 6; y++) for (let x = 6; x < 10; x++) px(ctx, x, y, y === 3 ? [130, 90, 50] : [215, 235, 245]); }
+  else if (id === 317) { // навесной замок
+    const box = (x0, y0, x1, y1, c) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) px(ctx, x, y, c); };
+    box(5, 2, 10, 3, MAT.iron); box(4, 3, 5, 7, MAT.iron); box(10, 3, 11, 7, MAT.iron);
+    box(3, 7, 12, 13, [225, 175, 60]); box(7, 9, 8, 11, [60, 40, 20]);
+  }
   else if (id === 283 || id === 284) { const col = id === 283 ? [200, 205, 215] : [240, 200, 60];
     for (let y = 2; y < 7; y++) for (let x = 2; x < 7; x++) if (x === 2 || x === 6 || y === 2 || y === 6) px(ctx, x, y, col);
     for (let i = 6; i < 14; i++) { px(ctx, i, i, col); px(ctx, i + 1, i, col); } px(ctx, 11, 13, col); px(ctx, 13, 15, col); px(ctx, 10, 12, col); }

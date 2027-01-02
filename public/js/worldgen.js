@@ -65,8 +65,8 @@ export const BLOCKS = [
   { name: 'Пуфик', solid: true, tex: [49, 49, 49], hardness: 0.5 },
   { name: 'Шкаф', solid: true, tex: [8, 8, 50], hardness: 2, tool: 'axe' },
   { name: 'Стол чар', solid: true, tex: [51, 8, 52], hardness: 2, tool: 'pickaxe', emit: true },
-  { name: 'Дверь с замком', solid: true, transparent: true, tex: [53, 53, 53], hardness: 3, tool: 'axe' },
-  { name: 'Открытая дверь', solid: false, transparent: true, tex: [54, 54, 54], hardness: 3, tool: 'axe', drop: 45 },
+  { name: 'Дверь', solid: true, transparent: true, tex: [68, 69, 69], hardness: 3, tool: 'axe' },
+  { name: 'Открытая дверь', solid: false, transparent: true, tex: [68, 69, 69], hardness: 3, tool: 'axe', drop: 45 },
   { name: 'Подарок', solid: true, tex: [55, 56, 56], hardness: 0.4, drop: 0 },
 ];
 export const PLACEABLE = [1, 2, 3, 9, 8, 6, 7, 10, 11, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 47, 56, 57, 58, 59, 60, 61, 62];

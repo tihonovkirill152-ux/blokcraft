@@ -301,6 +301,16 @@ function addBox(T, x, y, z, a, b, tile) {
     T.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
   }
 }
+// дверь — тонкая створка: закрытая стоит посреди проёма, открытая повёрнута к стене
+function addDoor(T, x, y, z, id) {
+  const isDoor = (yy) => { const q = getBlock(x, yy, z); return q === B.DOOR || q === B.DOOR_OPEN; };
+  const tile = BLOCKS[id].tex[isDoor(y - 1) ? 0 : 2];
+  const wall = (dx, dz) => isOpaque(getBlock(x + dx, y, z + dz));
+  const alongX = wall(-1, 0) || wall(1, 0) || !(wall(0, -1) || wall(0, 1));
+  const turned = id === B.DOOR_OPEN;
+  if (alongX !== turned) addBox(T, x, y, z, [0, 0, turned ? 0 : 0.42], [1, 1, turned ? 0.16 : 0.58], tile);
+  else addBox(T, x, y, z, [turned ? 0 : 0.42, 0, 0], [turned ? 0.16 : 0.58, 1, 1], tile);
+}
 function addBed(T, x, y, z, id) {
   const bed = BLOCKS[id].bed || { part: 1, dir: 0 };
   const [dx, dz] = BED_DIRS[bed.dir];
@@ -330,6 +340,7 @@ function buildChunk(cx, cz) {
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
     if (isBed(id)) { addBed(S, x, y, z, id); continue; }
+    if (id === B.DOOR || id === B.DOOR_OPEN) { addDoor(S, x, y, z, id); continue; }
     if (BLOCKS[id].name === 'Телевизор' || BLOCKS[id].name === 'Компьютер' || id === B.SYSTEM_UNIT) { addDevice(S, x, y, z, id); continue; }
     if (id === B.TABLE) { // столешница на четырёх ножках
       const tile = BLOCKS[id].tex[0];
