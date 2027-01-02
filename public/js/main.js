@@ -243,6 +243,8 @@ function tileUV(tile, u, v) {
 
 // коробка внутри блока (координаты 0..1)
 // телевизор и компьютер: тонкий экран на подставке, повёрнутый от стены
+// компьютер работает, только если системный блок стоит вплотную: сбоку, сзади, спереди, снизу или сверху
+const hasUnit = (x, y, z) => [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0], [0, 1, 0]].some(([a, b, c]) => getBlock(x + a, y + b, z + c) === B.SYSTEM_UNIT);
 function addDevice(T, x, y, z, id) {
   const [, dark, screen] = [0, BLOCKS[id].tex[0], BLOCKS[id].tex[2]];
   const wall = (dx, dz) => isOpaque(getBlock(x + dx, y, z + dz));
@@ -253,25 +255,35 @@ function addDevice(T, x, y, z, id) {
     const p = turn(ax, az), q = turn(bx, bz);
     addBox(T, x, y, z, [Math.min(p[0], q[0]), ay, Math.min(p[1], q[1])], [Math.max(p[0], q[0]), by, Math.max(p[1], q[1])], tile);
   };
-  if (BLOCKS[id].name === 'Телевизор') {
+  if (id === B.SYSTEM_UNIT) {
+    box([0.24, 0.04, 0.12], [0.76, 0.96, 0.84], BLOCKS[id].tex[2]); // корпус
+    box([0.26, 0.06, 0.84], [0.74, 0.94, 0.86], 64);                // передняя панель с окном
+    box([0.24, 0.96, 0.12], [0.76, 0.98, 0.84], BLOCKS[id].tex[0]); // решётка сверху
+    for (const u of [0.26, 0.64]) box([u, 0, 0.16], [u + 0.1, 0.04, 0.8], dark); // ножки
+  } else if (id === 38 && ![[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([a, b, c]) => getBlock(x + a, y + b, z + c) === 38)) {
+    // одиночный телевизор: плоский чёрный с круглой подставкой; стена телевизоров (кинотеатр) остаётся прежней
+    box([0.3, 0, 0.34], [0.7, 0.04, 0.66], dark);
+    box([0.36, 0, 0.3], [0.64, 0.04, 0.7], dark);
+    box([0.45, 0.04, 0.45], [0.55, 0.18, 0.52], dark);
+    box([0, 0.16, 0.44], [1, 0.84, 0.52], dark);
+    box([0.035, 0.23, 0.52], [0.965, 0.805, 0.53], 67);
+    box([0.9, 0.18, 0.52], [0.93, 0.2, 0.53], 59);                  // красный огонёк
+  } else if (BLOCKS[id].name === 'Телевизор') {
     box([0.28, 0, 0.3], [0.72, 0.06, 0.65], dark);
     box([0.44, 0.06, 0.42], [0.56, 0.22, 0.52], dark);
     box([0, 0.2, 0.4], [1, 0.9, 0.52], dark);
     box([0.04, 0.24, 0.52], [0.96, 0.86, 0.535], screen);
   } else { // пузатый ретро-компьютер: монитор на системном блоке, клавиатура и мышь
     const body = 63, grey = 38;
-    box([0.06, 0, 0.08], [0.94, 0.2, 0.58], body);                 // системный блок
-    box([0.56, 0.11, 0.58], [0.86, 0.14, 0.59], dark);             // щель дисковода
-    box([0.14, 0.06, 0.58], [0.2, 0.12, 0.6], grey);               // кнопка
-    box([0.24, 0.08, 0.58], [0.27, 0.11, 0.59], 62);               // зелёный огонёк
-    box([0.36, 0.2, 0.2], [0.64, 0.25, 0.46], grey);               // шейка
+    box([0.28, 0, 0.14], [0.72, 0.06, 0.52], body);                // подставка
+    box([0.36, 0.06, 0.2], [0.64, 0.25, 0.46], grey);              // шейка
     box([0.26, 0.3, 0.04], [0.74, 0.76, 0.2], body);               // горб кинескопа
     box([0.12, 0.25, 0.2], [0.88, 0.88, 0.48], body);              // корпус монитора
     box([0.12, 0.25, 0.48], [0.88, 0.34, 0.54], body);             // рамка: низ, верх, бока
     box([0.12, 0.8, 0.48], [0.88, 0.88, 0.54], body);
     box([0.12, 0.34, 0.48], [0.2, 0.8, 0.54], body);
     box([0.8, 0.34, 0.48], [0.88, 0.8, 0.54], body);
-    box([0.2, 0.34, 0.48], [0.8, 0.8, 0.495], screen);             // экран в глубине
+    box([0.2, 0.34, 0.48], [0.8, 0.8, 0.495], hasUnit(x, y, z) ? screen : dark); // без системного блока экран тёмный             // экран в глубине
     box([0.08, 0, 0.68], [0.74, 0.06, 0.96], body);                // клавиатура
     for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) box([0.11 + i * 0.087, 0.06, 0.71 + j * 0.08], [0.17 + i * 0.087, 0.085, 0.76 + j * 0.08], grey);
     box([0.8, 0, 0.74], [0.92, 0.07, 0.92], body);                 // мышь
@@ -318,7 +330,7 @@ function buildChunk(cx, cz) {
     const def = BLOCKS[id];
     const x = ox + lx, z = oz + lz;
     if (isBed(id)) { addBed(S, x, y, z, id); continue; }
-    if (BLOCKS[id].name === 'Телевизор' || BLOCKS[id].name === 'Компьютер') { addDevice(S, x, y, z, id); continue; }
+    if (BLOCKS[id].name === 'Телевизор' || BLOCKS[id].name === 'Компьютер' || id === B.SYSTEM_UNIT) { addDevice(S, x, y, z, id); continue; }
     if (id === B.TABLE) { // столешница на четырёх ножках
       const tile = BLOCKS[id].tex[0];
       addBox(S, x, y, z, [0, 0.66, 0], [1, 0.8, 1], tile);
@@ -1644,7 +1656,7 @@ function doPlace(t) {
   if (t.id === B.CHEST) { send({ t: 'chat', text: `/box ${t.x},${t.y},${t.z}` }); placeCooldown = 0.6; return; }
   if (heldId() === 230) { remote(); placeCooldown = 0.6; return; }
   if (t.id === 38) { send({ t: 'chat', text: `/pad open ${t.x} ${t.y} ${t.z}` }); placeCooldown = 0.6; return; }
-  if (t.id === 39) { device('Компьютер'); placeCooldown = 0.6; return; }
+  if (t.id === 39) { if (hasUnit(t.x, t.y, t.z)) device('Компьютер'); else toast('Компьютер не включается: поставьте вплотную системный блок', true); placeCooldown = 0.6; return; }
   if (t.id === B.FURNACE) { send({ t: 'chat', text: '/furnace' }); placeCooldown = 0.6; return; }
   const id = heldId();
   if (t.id === B.CRAFTING_TABLE || t.id === B.PORTAL || t.id === B.END_PORTAL || ITEMS[id] || !PLACEABLE.includes(id)) {

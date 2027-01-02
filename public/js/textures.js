@@ -1,7 +1,7 @@
 // Процедурные пиксельные текстуры (рисуются на canvas, без сторонних ассетов)
 import { WINTER } from './worldgen.js';
 
-export const TILE = 16, COLS = 8, ROWS = 8;
+export const TILE = 16, COLS = 8, ROWS = 9;
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 function rgb(r, g, b, a = 255) { return [r, g, b, a]; }
@@ -184,7 +184,7 @@ T[58] = paint((x, y, r) => x === 0 || x === 15 || y === 0 || y === 15 ? rgb(200,
 });
 
 export const HD = 2; // во сколько раз атлас детальнее исходного рисунка
-const FLAT = new Set([34, 35, 44, 46, 51, 59, 60, 61, 62, 63]); // экраны и гладкий пластик — без зерна
+const FLAT = new Set([34, 35, 44, 46, 64, 51, 59, 60, 61, 62, 63]); // экраны и гладкий пластик — без зерна
 function enhance(px, i) {
   const S = TILE * HD, out = new Array(S * S), r = rng(900 + i);
   const at = (x, y) => px[((y + TILE) % TILE) * TILE + ((x + TILE) % TILE)];
@@ -204,6 +204,24 @@ function enhance(px, i) {
   }
   return out;
 }
+
+// системный блок «Мир Кирилла»: окно с фиолетовым вентилятором, мозаика «ночные горы»
+T[64] = paint((x, y) => {
+  if (x === 0 || x === 15 || y === 0 || y === 15) return rgb(24, 24, 30);
+  const d = Math.hypot(x - 7.5, y - 5.5);
+  if (d < 1.2) return rgb(235, 225, 255);
+  if (d < 4.6) return d > 3.4 ? rgb(190, 90, 255) : (Math.floor((Math.atan2(y - 5.5, x - 7.5) + Math.PI) * 1.6) % 2 ? rgb(120, 60, 180) : rgb(45, 25, 70));
+  if (y === 12 && x > 2 && x < 13) return x % 2 ? rgb(90, 220, 255) : rgb(40, 110, 140);
+  return rgb(38, 30, 52);
+}, 220);
+T[65] = paint((x, y, r) => {
+  const gx = x >> 1, gy = y >> 1, peak = 3 + Math.abs(gx - 3) * 0.9;
+  if (gy >= peak) return jitter(gy < peak + 1 ? rgb(232, 240, 250) : rgb(62, 82, 140), r, 22);
+  return (gx * 5 + gy * 3) % 13 === 0 ? rgb(255, 225, 120) : jitter(rgb(30, 28, 66), r, 16);
+}, 221);
+T[66] = paint((x, y) => x === 0 || x === 15 || y === 0 || y === 15 ? rgb(24, 24, 30) : y > 3 && y < 12 && x > 3 && x < 12 && y % 2 ? rgb(15, 15, 20) : rgb(48, 48, 58), 222);
+// помехи на экране телевизора
+{ const r = rng(223); T[67] = Array.from({ length: 32 * 32 }, () => jitter(rgb(112, 114, 135), r, 80)); } // сразу мелкая рябь
 
 // булыжник рисуется сразу крупно: круглые камни разных оттенков, свет сверху слева, тёмные швы
 const COBBLE = (() => {
@@ -234,7 +252,7 @@ export function makeAtlas() {
   const img = ctx.createImageData(c.width, c.height);
   T.forEach((px, i) => {
     if (!px) return;
-    const ox = (i % COLS) * S, oy = Math.floor(i / COLS) * S, big = i === 10 ? COBBLE : enhance(px, i);
+    const ox = (i % COLS) * S, oy = Math.floor(i / COLS) * S, big = i === 10 ? COBBLE : px.length > TILE * TILE ? px : enhance(px, i);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const p = big[y * S + x], o = ((oy + y) * c.width + ox + x) * 4;
       img.data[o] = p[0]; img.data[o + 1] = p[1]; img.data[o + 2] = p[2]; img.data[o + 3] = p[3];
