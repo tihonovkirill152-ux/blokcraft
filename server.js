@@ -68,6 +68,8 @@ function makeWorld(dim, seed) {
     edits.set((x - cx * CHUNK) + (z - cz * CHUNK) * CHUNK + y * CHUNK * CHUNK, id);
   }
   for (const [key, id] of Object.entries(data.edits)) indexEdit(key, id);
+  const isMech = (id) => (id >= 63 && id <= 79) || id === B.DOOR || id === B.DOOR_OPEN;
+  const mech = new Set(Object.keys(data.edits).filter((k) => isMech(data.edits[k]))); // где стоят механизмы и двери
   function baseBlock(x, y, z) {
     if (!validBlock(x, y, z)) return B.AIR;
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
@@ -99,10 +101,11 @@ function makeWorld(dim, seed) {
       data.edits[key] = id;
       indexEdit(key, id);
     }
+    if (isMech(id)) mech.add(key);
     scheduleSave();
   }
   function editsForChunk(cx, cz) { return [...(chunkEdits.get(cx + ',' + cz) || [])]; }
-  return { dim, data, gen, getBlock, setBlock, editsForChunk };
+  return { dim, data, gen, getBlock, setBlock, editsForChunk, mech };
 }
 
 const overSeed = (readJSON(worldFile('overworld'), null) || {}).seed ?? Math.floor(Math.random() * 1e9);
@@ -113,6 +116,86 @@ const worlds = {
   heaven: makeWorld('heaven', (overSeed + 2600) | 0),
 };
 const W = (dim) => worlds[dim] || worlds.overworld;
+
+// ---------- механизмы: 5 раз в секунду пересчитываем, где есть «искра» ----------
+const MECH6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+const buttons = new Map(), seen = new Map(), doorPow = new Map();
+function tickMech(dim) {
+  const w = W(dim);
+  if (!w.mech.size) return;
+  const cells = new Map(), changes = [];
+  const set = (k, id) => {
+    if (cells.get(k) === id) return;
+    const [x, y, z] = k.split(',').map(Number);
+    cells.set(k, id); w.setBlock(x, y, z, id); changes.push({ x, y, z, id });
+  };
+  for (const k of w.mech) {
+    const id = w.getBlock(...k.split(',').map(Number));
+    if ((id >= B.DUST && id <= B.SIGNAL_ON) || id === B.DOOR || id === B.DOOR_OPEN) cells.set(k, id);
+    else { w.mech.delete(k); seen.delete(dim + k); doorPow.delete(dim + k); buttons.delete(dim + k); }
+  }
+  const at = (x, y, z) => x + ',' + y + ',' + z;
+  const observerOut = new Set(); // куда наблюдатели отдают искру
+  for (const [k, id] of cells) {
+    const o = BLOCKS[id].observer;
+    if (!o) continue;
+    const [x, y, z] = k.split(',').map(Number), [fx, fz] = BED_DIRS[o.dir];
+    const now = w.getBlock(x + fx, y, z + fz);
+    const st = seen.get(dim + k) || { last: now, ticks: 0 };
+    if (st.last !== now) { st.last = now; st.ticks = 2; }
+    const on = st.ticks > 0; if (st.ticks) st.ticks--;
+    seen.set(dim + k, st);
+    set(k, B.OBSERVER + o.dir + (on ? 4 : 0));
+    if (on) observerOut.add(at(x - fx, y, z - fz));
+  }
+  for (const [k, id] of cells) {
+    if (id !== B.BUTTON_ON) continue;
+    const left = (buttons.get(dim + k) || 1) - 1;
+    buttons.set(dim + k, left);
+    if (left <= 0) set(k, B.BUTTON);
+  }
+  const source = (k) => { const id = cells.get(k); return id === B.SPARK || id === B.LEVER_ON || id === B.BUTTON_ON; };
+  const fed = (x, y, z) => observerOut.has(at(x, y, z)) || MECH6.some(([a, b, c]) => source(at(x + a, y + b, z + c)));
+  const isDust = (id) => id === B.DUST || id === B.DUST_ON;
+  const lit = new Set();
+  let wave = [];
+  for (const [k, id] of cells) if (isDust(id) && fed(...k.split(',').map(Number))) { lit.add(k); wave.push(k); }
+  for (let step = 1; step < 15 && wave.length; step++) { // искра идёт по пыли на 15 клеток
+    const next = [];
+    for (const k of wave) {
+      const [x, y, z] = k.split(',').map(Number);
+      for (const [a, c] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const b of [-1, 0, 1]) {
+        const n = at(x + a, y + b, z + c);
+        if (!lit.has(n) && isDust(cells.get(n))) { lit.add(n); next.push(n); }
+      }
+    }
+    wave = next;
+  }
+  for (const [k, id] of cells) if (isDust(id)) set(k, lit.has(k) ? B.DUST_ON : B.DUST);
+  const powered = (x, y, z) => fed(x, y, z) || MECH6.some(([a, b, c]) => lit.has(at(x + a, y + b, z + c)));
+  for (const [k, id] of cells) {
+    const [x, y, z] = k.split(',').map(Number);
+    if (id === B.SIGNAL || id === B.SIGNAL_ON) set(k, powered(x, y, z) ? B.SIGNAL_ON : B.SIGNAL);
+    const isDoor = (q) => q === B.DOOR || q === B.DOOR_OPEN;
+    if (!isDoor(id) || isDoor(cells.get(at(x, y - 1, z)))) continue; // дверь считаем по нижней половине
+    const top = at(x, y + 1, z), on = powered(x, y, z) || powered(x, y + 1, z), was = doorPow.get(dim + k) || false;
+    doorPow.set(dim + k, on);
+    if (on === was || world2.doors[`${dim},${x},${y},${z}`]) continue; // запертую дверь схемой не открыть
+    const to = on ? B.DOOR_OPEN : B.DOOR;
+    set(k, to); if (isDoor(cells.get(top))) set(top, to);
+  }
+  if (changes.length) broadcast({ t: 'blocks', dim, list: changes }, null, dim);
+}
+setInterval(() => { for (const dim of DIM_IDS) tickMech(dim); }, 200).unref();
+function useMech(c, parts) { // нажать кнопку или переключить рычаг
+  const [x, y, z] = parts.slice(1).map(Number), w = W(c.dim);
+  if (![x, y, z].every(Number.isInteger) || Math.hypot(x + 0.5 - c.pos.x, y - c.pos.y, z + 0.5 - c.pos.z) > 8 || claimBlocks(c.key, c.dim, x, z)) return;
+  const id = w.getBlock(x, y, z);
+  const to = id === B.BUTTON ? B.BUTTON_ON : id === B.LEVER ? B.LEVER_ON : id === B.LEVER_ON ? B.LEVER : null;
+  if (to == null) return;
+  if (to === B.BUTTON_ON) buttons.set(c.dim + [x, y, z], 6);
+  w.setBlock(x, y, z, to); broadcast({ t: 'block', dim: c.dim, x, y, z, id: to }, null, c.dim);
+}
 
 // спавн: площадь 41×41 и отель на 4 этажа, строится при запуске сервера
 const MID = Math.floor(WORLD_SIZE / 2);
@@ -902,7 +985,7 @@ function explode(w, c, p) {
 }
 // оружие: [патроны, размер магазина, перезарядка мс]
 const AMMO = { [I.PISTOL]: [I.BULLET, 12, 1500], 223: [226, 5, 2000], 224: [227, 30, 2000], 225: [228, 1, 1500] };
-const SHOP = { lock: [317, 1, 50], doorkey: [284, 1, 20], door: [B.DOOR, 1, 40], system_unit: [B.SYSTEM_UNIT, 1, 250], egg_chicken: [309, 1, 20], egg_penguin: [310, 1, 20], egg_deer: [311, 1, 20], egg_hare: [312, 1, 20], egg_fox: [313, 1, 20], egg_bear: [314, 1, 20], egg_turtle: [315, 1, 20], egg_squirrel: [316, 1, 20], chips: [304, 1, 25], chips_onion: [305, 1, 25], chips_paprika: [306, 1, 25], chips_cheese: [307, 1, 25], chips_crab: [308, 1, 25], cola: [301, 1, 30], orange_soda: [302, 1, 30], snow_soda: [303, 1, 30], dumplings: [289, 1, 60], pancakes: [290, 1, 45], olivier: [291, 1, 70], mandarin: [292, 3, 20], gingerbread: [293, 3, 30], borsch: [294, 1, 70], tea: [295, 1, 15], cocoa: [296, 1, 30], compote: [297, 1, 20], lemonade: [298, 1, 25], milk: [299, 1, 20], juice: [300, 1, 25], dinner_table: [61, 1, 80], apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
+const SHOP = { dust: [63, 16, 30], spark_block: [65, 1, 40], button: [66, 1, 10], lever: [68, 1, 10], observer: [70, 1, 60], signal_lamp: [78, 1, 40], lock: [317, 1, 50], doorkey: [284, 1, 20], door: [B.DOOR, 1, 40], system_unit: [B.SYSTEM_UNIT, 1, 250], egg_chicken: [309, 1, 20], egg_penguin: [310, 1, 20], egg_deer: [311, 1, 20], egg_hare: [312, 1, 20], egg_fox: [313, 1, 20], egg_bear: [314, 1, 20], egg_turtle: [315, 1, 20], egg_squirrel: [316, 1, 20], chips: [304, 1, 25], chips_onion: [305, 1, 25], chips_paprika: [306, 1, 25], chips_cheese: [307, 1, 25], chips_crab: [308, 1, 25], cola: [301, 1, 30], orange_soda: [302, 1, 30], snow_soda: [303, 1, 30], dumplings: [289, 1, 60], pancakes: [290, 1, 45], olivier: [291, 1, 70], mandarin: [292, 3, 20], gingerbread: [293, 3, 30], borsch: [294, 1, 70], tea: [295, 1, 15], cocoa: [296, 1, 30], compote: [297, 1, 20], lemonade: [298, 1, 25], milk: [299, 1, 20], juice: [300, 1, 25], dinner_table: [61, 1, 80], apple: [250, 5, 15], burger: [251, 3, 45], pizza: [252, 3, 60], cake: [253, 1, 50], carrot: [254, 8, 16], soup: [255, 2, 30], melon: [256, 6, 24], icecream: [257, 3, 30], shield: [246, 1, 300], totem: [247, 1, 1000], katana: [248, 1, 600], orbital: [249, 1, 2000], enchant_table: [44, 1, 400], sharpness: [240, 1, 500], power: [241, 1, 500], protection: [242, 1, 500], efficiency: [243, 1, 500], flame: [244, 1, 500], regen: [245, 1, 500], phone: [234, 1, 150], phone_white: [235, 1, 300], phone_red: [236, 1, 500], tablet: [237, 1, 400], bread: [231, 5, 20], meat: [232, 5, 40], car: [233, 1, 600], moto: [238, 1, 400], snowmobile: [239, 1, 500], boat: [258, 1, 300], helicopter: [259, 1, 3000], chair: [41, 1, 20], pouf: [42, 1, 20], wardrobe: [43, 1, 50], chest: [B.CHEST, 1, 30], flint: [I.FLINT_STEEL, 1, 30], armor: [229, 1, 400], tv: [38, 1, 200], computer: [39, 1, 300], ammo_rifle: [226, 10, 15], ammo_ak: [227, 60, 20], rocket: [228, 3, 50], ak47: [224, 1, 300], bazooka: [225, 1, 500], bullet: [I.BULLET, 16, 10], rifle: [223, 1, 200], pistol: [I.PISTOL, 1, 100], pig: [I.EGG_PIG, 1, 20], cow: [I.EGG_COW, 1, 20], sheep: [I.EGG_SHEEP, 1, 20] };
 // аукцион: лоты лежат у продавца (players[key].lots) и сохраняются вместе с ним
 function sendAuction(ws, c) {
   const lots = [];
@@ -2085,6 +2168,7 @@ function handleCommand(ws, c, text) {
     case 'dm': dm(ws, c, parts, reply); break;
     case 'drink': drink(ws, c, reply); break;
     case 'door': door(ws, c, parts, reply); break;
+    case 'mech': useMech(c, parts); break;
     case 'top': case 'clan': case 'c': case 'daily': case 'подарок': case 'quests': case 'задания': case 'boss': case 'size': case 'side': community(ws, c, cmd, parts, reply); break;
     case 'генератор': generator(c, reply); break;
     case 'bucket': bucket(ws, c, parts, reply); break;
@@ -2343,7 +2427,8 @@ wss.on('connection', (ws) => {
           addInv(c.rec, id, -1);
           pushInv(ws, c.rec);
         }
-        const placed = head ? head.foot : id;
+        if ((id === B.DUST || id === B.BUTTON || id === B.LEVER) && !BLOCKS[w.getBlock(x, y - 1, z)].solid) return send(ws, { t: 'block', dim: c.dim, x, y, z, id: cur });
+        const placed = head ? head.foot : id === B.OBSERVER ? B.OBSERVER + ([0, 1, 2, 3].includes(m.dir) ? m.dir : 0) : id;
         w.setBlock(x, y, z, placed);
         broadcast({ t: 'block', dim: c.dim, x, y, z, id: placed }, null, c.dim);
         if (head) {
