@@ -2262,7 +2262,7 @@ function renderAdmin() {
           <button class="mc-btn dimne ${p.dim==='nether'?'on':''}">Ад</button>
           <button class="mc-btn dimen ${p.dim==='end'?'on':''}">Энд</button>
         </div>
-        <div class="givebox"><select class="gitem"></select><button class="mc-btn gbtn">Выдать предмет</button></div>
+        <div class="givebox"><select class="gitem"></select><input type="number" min="1" value="1" class="gcount" style="width:70px"><button class="mc-btn gbtn">Выдать</button><button class="mc-btn gstack">Стак</button></div>
       </div>`;
     row.querySelector('b').textContent = p.nick;
     const amt = () => Math.abs(parseInt(row.querySelector('.amt').value, 10) || 0);
@@ -2277,7 +2277,10 @@ function renderAdmin() {
     row.querySelector('.dimen').onclick = () => act('dim', 'end');
     const sel = row.querySelector('.gitem');
     for (const id of GIVEABLE) { const o = document.createElement('option'); o.value = id; o.textContent = itemName(id); sel.appendChild(o); }
-    row.querySelector('.gbtn').onclick = () => act('give', Number(sel.value));
+    const count = row.querySelector('.gcount');
+    count.addEventListener('keydown', (e) => e.stopPropagation());
+    row.querySelector('.gbtn').onclick = () => act('give', { id: Number(sel.value), n: Number(count.value) || 1 });
+    row.querySelector('.gstack').onclick = () => act('give', { id: Number(sel.value), stacks: 1 });
     row.querySelector('.amt').addEventListener('keydown', (e) => e.stopPropagation());
     row.querySelector('.amt').addEventListener('input', (e) => (adminAmounts[p.key] = e.target.value));
     list.appendChild(row);
